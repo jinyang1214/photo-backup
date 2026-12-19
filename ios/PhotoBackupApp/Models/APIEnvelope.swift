@@ -56,7 +56,7 @@ enum APIError: Error, LocalizedError, Equatable {
         case 0: self = .server(message) // 不应出现，由调用方先判断 code == 0
         case 40001: self = .badRequest(message)
         case 40100: self = .unauthorized
-        case 40101: self = .pairFailed(message)
+        case 40101: self = .pairFailed("配对码无效、已过期或已被使用，请向服务端索取新配对码")
         case 40300: self = .forbidden
         case 40400: self = .notFound
         case 40900: self = .conflict(message)

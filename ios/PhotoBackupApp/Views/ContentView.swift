@@ -23,7 +23,7 @@ private struct RootView: View {
             if auth.isPaired {
                 mainTabs
             } else {
-                OnboardingView(vm: OnboardingViewModel(auth: app.auth))
+                OnboardingHost(auth: app.auth)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .openAssetDetail)) { output in
@@ -77,13 +77,44 @@ private struct RootView: View {
                 .tabItem {
                     Label("相簿", systemImage: "rectangle.stack")
                 }
-            SettingsView(vm: SettingsViewModel(auth: app.auth), app: app)
+            SettingsHost(app: app)
                 .tag(3)
                 .tabItem {
                     Label("设置", systemImage: "gearshape")
                 }
         }
         .tint(DSColor.accent)
+    }
+}
+
+/// 用 @StateObject 持有配对页 ViewModel：若在 body 里每次 new，
+/// 配对时 auth.baseURL 变化触发重绘会把输入中的配对码和错误提示全部清空。
+private struct OnboardingHost: View {
+    @StateObject private var vm: OnboardingViewModel
+
+    @MainActor
+    init(auth: AuthService) {
+        _vm = StateObject(wrappedValue: OnboardingViewModel(auth: auth))
+    }
+
+    var body: some View {
+        OnboardingView(vm: vm)
+    }
+}
+
+/// 同上：设置页 ViewModel 也需跨重绘保持同一实例。
+private struct SettingsHost: View {
+    @ObservedObject var app: AppState
+    @StateObject private var vm: SettingsViewModel
+
+    @MainActor
+    init(app: AppState) {
+        self.app = app
+        _vm = StateObject(wrappedValue: SettingsViewModel(auth: app.auth))
+    }
+
+    var body: some View {
+        SettingsView(vm: vm, app: app)
     }
 }
 
