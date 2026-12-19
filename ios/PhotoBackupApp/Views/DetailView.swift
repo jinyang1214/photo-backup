@@ -30,6 +30,17 @@ struct DetailView: View {
                     VideoPreviewView(player: player)
                 } else if let livePhoto = vm.livePhoto {
                     LivePhotoView(livePhoto: livePhoto, isPlaying: $isPlaying)
+                } else if let preview = vm.previewImage {
+                    // 静态照片大图：列表里是小缩略图，点进来才显示大图。
+                    ZStack {
+                        DSColor.placeholder
+                        Image(uiImage: preview)
+                            .resizable()
+                            .scaledToFit()
+                    }
+                    .accessibilityLabel("照片大图")
+                } else if vm.isLoading {
+                    DSColor.placeholder.overlay(ProgressView())
                 } else {
                     DSColor.placeholder
                         .overlay(Image(systemName: vm.isVideo ? "video" : "photo")

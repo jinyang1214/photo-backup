@@ -1,6 +1,7 @@
 import Foundation
 import Photos
 import PhotosUI
+import UIKit
 import CoreLocation
 import AVFoundation
 
@@ -15,6 +16,7 @@ final class DetailViewModel: ObservableObject {
     @Published private(set) var integrity = IntegrityCheck(livePair: false, exif: false, originalBytes: false)
     @Published private(set) var livePhoto: PHLivePhoto? // 仅显示播放，不参与上传链路
     @Published private(set) var videoPlayer: AVPlayer?  // 仅显示播放，不参与上传链路
+    @Published private(set) var previewImage: UIImage?  // 静态照片大图（仅显示，不参与上传/还原）
 
     private let network: NetworkService
     private let baseURL: String
@@ -58,8 +60,12 @@ final class DetailViewModel: ObservableObject {
             integrity = computeIntegrity(detail)
             if detail.isLive {
                 await loadLivePhoto(for: detail)
+                // 实况加载失败（如本机已删/未本地化）时退回静态大图，避免详情页只剩占位块。
+                if livePhoto == nil { await loadStillPreview(for: detail) }
             } else if isVideo {
                 await loadVideoPreview(for: detail)
+            } else {
+                await loadStillPreview(for: detail)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -87,6 +93,17 @@ final class DetailViewModel: ObservableObject {
             }
         }
         livePhoto = result
+    }
+
+    /// 静态照片大图（仅显示）：ThumbnailLoader 经 PHImageManager 取本机系统缓存的大尺寸图，
+    /// 不写回相册、不上传，原图字节链路仍只走 PHAssetResourceManager。
+    private func loadStillPreview(for asset: Asset) async {
+        guard let localID = asset.localIdentifier else { return }
+        previewImage = await ThumbnailLoader.load(
+            localIdentifier: localID,
+            target: CGSize(width: 1600, height: 1600),
+            contentMode: .aspectFit
+        )
     }
 
     /// 仅用于显示/播放：PHImageManager 返回系统缓存的 AVAsset（显示层），不写回、不上传。
