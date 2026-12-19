@@ -36,7 +36,7 @@ struct LivePhotoView: UIViewRepresentable {
         init(isPlaying: Binding<Bool>) { self.isPlaying = isPlaying }
 
         func livePhotoView(_ livePhotoView: PHLivePhotoView,
-                           didEndPlaybackWithStyle playbackStyle: PHLivePhotoViewPlaybackStyle) {
+                           didEndPlaybackWith playbackStyle: PHLivePhotoViewPlaybackStyle) {
             isPlaying.wrappedValue = false
         }
     }
