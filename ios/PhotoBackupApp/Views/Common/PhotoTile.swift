@@ -73,25 +73,36 @@ struct PhotoTile: View {
     }
 
     /// 仅显示用途：PHImageManager 提供缓存后的缩略图，不参与任何上传/还原链路。
+    @MainActor
     private func loadThumbnail() async {
-        guard let id = asset.localIdentifier else { return }
-        guard let phAsset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else { return }
-        let target = CGSize(width: 240, height: 240)
+        guard thumbnail == nil, let id = asset.localIdentifier else { return }
+        if let image = await ThumbnailLoader.load(
+            localIdentifier: id, target: CGSize(width: 240, height: 240)
+        ) {
+            thumbnail = image
+        }
+    }
+}
+
+/// 本机相册缩略图加载器（照片格子与相簿封面共用）。
+/// 仅用于界面显示，绝不作为上传/还原数据源（红线：原始字节只走 PHAssetResourceManager）。
+enum ThumbnailLoader {
+    static func load(localIdentifier: String, target: CGSize) async -> UIImage? {
+        guard let phAsset = PHAsset.fetchAssets(
+            withLocalIdentifiers: [localIdentifier], options: nil
+        ).firstObject else { return nil }
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = true // 仅显示：iCloud 未本地化的照片取缩略图
         let once = ResumeOnce()
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+        return await withCheckedContinuation { (c: CheckedContinuation<UIImage?, Never>) in
             PHImageManager.default().requestImage(
                 for: phAsset, targetSize: target, contentMode: .aspectFill, options: options
             ) { image, _ in
                 // Photos 可能回调多次（先低清后高清）；checked continuation 二次 resume 会闪退，只认第一次。
                 guard once.claim() else { return }
-                DispatchQueue.main.async {
-                    if let image { thumbnail = image }
-                    c.resume()
-                }
+                c.resume(returning: image)
             }
         }
     }

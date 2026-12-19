@@ -5,7 +5,8 @@ struct AlbumCategory: Identifiable, Hashable {
     let title: String
     let symbol: String
     let count: Int
-    let coverIDs: [String]
+    /// 封面用本机 PHAsset 的 localIdentifier（取真实缩略图）；服务端 id 不参与封面渲染。
+    let coverIdentifiers: [String]
 }
 
 @MainActor
@@ -40,15 +41,18 @@ final class AlbumsViewModel: ObservableObject {
         let live = assets.filter(\.isLive)
         let videos = assets.filter { videoAsset($0, in: videoIDs) }
         let recent = Array(assets.prefix(30))
+        let covers: ([Asset]) -> [String] = { list in
+            Array(list.compactMap(\.localIdentifier).prefix(9))
+        }
         return [
             AlbumCategory(id: "all", title: "全部照片", symbol: "rectangle.stack",
-                          count: assets.count, coverIDs: Array(assets.prefix(9).map(\.id))),
+                          count: assets.count, coverIdentifiers: covers(assets)),
             AlbumCategory(id: "live", title: "实况照片", symbol: "livephoto",
-                          count: live.count, coverIDs: Array(live.prefix(9).map(\.id))),
+                          count: live.count, coverIdentifiers: covers(live)),
             AlbumCategory(id: "video", title: "视频", symbol: "video",
-                          count: videos.count, coverIDs: Array(videos.prefix(9).map(\.id))),
+                          count: videos.count, coverIdentifiers: covers(videos)),
             AlbumCategory(id: "recent", title: "最近添加", symbol: "clock",
-                          count: recent.count, coverIDs: Array(recent.prefix(9).map(\.id)))
+                          count: recent.count, coverIdentifiers: covers(recent))
         ]
     }
 
