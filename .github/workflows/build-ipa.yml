@@ -36,7 +36,6 @@ jobs:
         run: |
           xcodebuild -version
           xcodebuild -showsdks
-          xcodebuild -list -project ios/PhotoBackup.xcodeproj
 
       - name: 执行 Xcode 单元测试（模拟器）
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_tests == 'true' }}
