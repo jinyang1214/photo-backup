@@ -134,15 +134,10 @@ struct AlbumCoverTile: View {
     }
 }
 
-/// 相簿详情：该分类下全部照片的网格，点按进入 P4 详情（ContentView 的 fullScreenCover）。
+/// 相簿详情：该分类下全部照片的网格（固定 3 列、1:1 方格），点按进入 P4 详情（ContentView 的 fullScreenCover）。
 struct AlbumDetailView: View {
     @ObservedObject var app: AppState
     let album: AlbumCategory
-    @ScaledMetric(relativeTo: .body) private var minTile: CGFloat = 96
-
-    private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: minTile), spacing: 4)]
-    }
 
     /// 与相簿封面同一口径：实况 / 视频 / 最近添加各自筛选，未知 id 回退全部。
     @MainActor
@@ -165,14 +160,19 @@ struct AlbumDetailView: View {
                 )
                 .padding(.top, 48)
             } else {
-                LazyVGrid(columns: columns, spacing: 4) {
+                LazyVGrid(columns: PhotoGridSpec.columns, spacing: PhotoGridSpec.spacing) {
                     ForEach(items) { asset in
-                        PhotoTile(asset: asset, state: app.state(for: asset), isVideo: app.isVideo(asset)) {
+                        PhotoTile(
+                            asset: asset,
+                            state: app.state(for: asset),
+                            isVideo: app.isVideo(asset),
+                            side: PhotoGridSpec.side
+                        ) {
                             NotificationCenter.default.post(name: .openAssetDetail, object: asset.id)
                         }
                     }
                 }
-                .padding(4)
+                .padding(PhotoGridSpec.padding)
             }
         }
         .background(DSColor.background)

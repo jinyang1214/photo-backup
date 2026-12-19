@@ -2,6 +2,28 @@ import SwiftUI
 import Photos
 import UIKit
 
+/// 照片网格统一规格：固定 3 列一排、每格严格 1:1 正方形、封面居中裁切。
+/// 边长由屏宽写死为 fixed 列宽 —— 不用 adaptive / aspectRatio（在 LazyVGrid 里高度提案为空时
+/// 会被图片自身横竖比例撑开，出现大小不一、横竖混排）。
+enum PhotoGridSpec {
+    static let columnCount = 3
+    static let spacing: CGFloat = 2
+    /// 网格外围左右各留的边距。
+    static let padding: CGFloat = 2
+
+    /// 单元格边长 = (屏宽 - 左右边距 - 列间距) / 3，向下取整。
+    @MainActor
+    static var side: CGFloat {
+        let usable = UIScreen.main.bounds.width - padding * 2 - spacing * CGFloat(columnCount - 1)
+        return max(60, floor(usable / CGFloat(columnCount)))
+    }
+
+    @MainActor
+    static var columns: [GridItem] {
+        Array(repeating: GridItem(.fixed(side), spacing: spacing), count: columnCount)
+    }
+}
+
 /// 照片格子：缩略图 + 七态角标 + Live 徽章 + 编辑态标记。
 /// 注意：此处 PHImageManager 仅用于"显示缩略图"，绝不作为上传源。
 /// 上传源唯一入口是 PhotoExporter（PHAssetResourceManager 原始字节）。
@@ -10,6 +32,8 @@ struct PhotoTile: View {
     let state: BackupState
     /// 由本机 PHAsset 元数据判定（AppState.isVideo），默认 false 保持既有调用点不变。
     var isVideo: Bool = false
+    /// 正方形格子边长（由 PhotoGridSpec.side 传入，显式写死，避免被图片比例撑开）。
+    let side: CGFloat
     let onTap: () -> Void
     @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 16
 
@@ -18,18 +42,15 @@ struct PhotoTile: View {
     var body: some View {
         Button(action: onTap) {
             ZStack(alignment: .topLeading) {
-                Group {
-                    if let thumbnail {
-                        Image(uiImage: thumbnail)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        DSColor.placeholder
-                            .overlay(Image(systemName: "photo").font(.title3).foregroundStyle(DSColor.fg2))
-                    }
+                DSColor.placeholder
+                    .frame(width: side, height: side)
+                if let thumbnail {
+                    Image(uiImage: thumbnail)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: side, height: side)
+                        .clipped()
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
 
                 if asset.isLive {
                     Image(systemName: "livephoto")
@@ -55,13 +76,14 @@ struct PhotoTile: View {
                             .background(DSColor.background.opacity(0.6), in: Circle())
                     }
                 }
+                .frame(width: side, height: side)
             }
-            .aspectRatio(1, contentMode: .fill)
+            .frame(width: side, height: side)
             .clipped()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .frame(minWidth: 44, minHeight: 44)
+        .frame(width: side, height: side)
         .task { await loadThumbnail() }
         .accessibilityLabel(accessibilityText)
     }
@@ -76,8 +98,10 @@ struct PhotoTile: View {
     @MainActor
     private func loadThumbnail() async {
         guard thumbnail == nil, let id = asset.localIdentifier else { return }
+        // 目标尺寸按格子边长 × 屏倍率取方形（像素），aspectFill → 系统居中裁切成 1:1。
+        let px = ceil(side * UIScreen.main.scale)
         if let image = await ThumbnailLoader.load(
-            localIdentifier: id, target: CGSize(width: 240, height: 240)
+            localIdentifier: id, target: CGSize(width: px, height: px)
         ) {
             thumbnail = image
         }

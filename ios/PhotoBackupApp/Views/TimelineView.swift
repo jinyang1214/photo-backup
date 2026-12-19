@@ -465,11 +465,6 @@ struct MonthCard: View {
 struct MonthDetailView: View {
     @ObservedObject var app: AppState
     let month: PhotoMonthGroup
-    @ScaledMetric(relativeTo: .body) private var minTile: CGFloat = 96
-
-    private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: minTile), spacing: 4)]
-    }
 
     private var key: Int { month.year * 100 + month.month }
 
@@ -512,14 +507,19 @@ struct MonthDetailView: View {
                     )
                     .padding(.top, 48)
                 } else {
-                    LazyVGrid(columns: columns, spacing: 4) {
+                    LazyVGrid(columns: PhotoGridSpec.columns, spacing: PhotoGridSpec.spacing) {
                         ForEach(cloudItems) { asset in
-                            PhotoTile(asset: asset, state: app.state(for: asset), isVideo: app.isVideo(asset)) {
+                            PhotoTile(
+                                asset: asset,
+                                state: app.state(for: asset),
+                                isVideo: app.isVideo(asset),
+                                side: PhotoGridSpec.side
+                            ) {
                                 NotificationCenter.default.post(name: .openAssetDetail, object: asset.id)
                             }
                         }
                     }
-                    .padding(4)
+                    .padding(PhotoGridSpec.padding)
                 }
             }
             .background(DSColor.background)
@@ -566,25 +566,20 @@ struct LocalAlbumDetailView: View {
     }
 }
 
-/// 本机照片网格：已备份的走 P4 详情（云空间资产），仅本机的弹大图预览。
+/// 本机照片网格：固定 3 列、1:1 方格；已备份的走 P4 详情（云空间资产），仅本机的弹大图预览。
 struct LocalPhotoGridView: View {
     @ObservedObject var app: AppState
     let photos: [LocalPhoto]
-    @ScaledMetric(relativeTo: .body) private var minTile: CGFloat = 96
     @State private var previewPhoto: LocalPhoto?
-
-    private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: minTile), spacing: 4)]
-    }
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: columns, spacing: 4) {
+            LazyVGrid(columns: PhotoGridSpec.columns, spacing: PhotoGridSpec.spacing) {
                 ForEach(photos) { photo in
-                    LocalPhotoTile(photo: photo) { open(photo) }
+                    LocalPhotoTile(photo: photo, side: PhotoGridSpec.side) { open(photo) }
                 }
             }
-            .padding(4)
+            .padding(PhotoGridSpec.padding)
         }
         .background(DSColor.background)
         .sheet(item: $previewPhoto) { photo in
@@ -605,28 +600,28 @@ struct LocalPhotoGridView: View {
 /// 本机照片格子：仅显示缩略图（ThumbnailLoader），与上传/还原链路无关。
 struct LocalPhotoTile: View {
     let photo: LocalPhoto
+    /// 正方形格子边长（由 PhotoGridSpec.side 传入）。
+    let side: CGFloat
     let onTap: () -> Void
     @State private var thumbnail: UIImage?
 
     var body: some View {
         Button(action: onTap) {
             ZStack(alignment: .topLeading) {
-                Group {
-                    if let thumbnail {
-                        Image(uiImage: thumbnail)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        DSColor.placeholder
-                            .overlay(
-                                Image(systemName: "photo")
-                                    .font(.title3)
-                                    .foregroundStyle(DSColor.fg2)
-                            )
-                    }
+                DSColor.placeholder
+                    .frame(width: side, height: side)
+                if let thumbnail {
+                    Image(uiImage: thumbnail)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: side, height: side)
+                        .clipped()
+                } else {
+                    Image(systemName: "photo")
+                        .font(.title3)
+                        .foregroundStyle(DSColor.fg2)
+                        .frame(width: side, height: side)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
 
                 if photo.isLive {
                     badge("livephoto")
@@ -634,12 +629,12 @@ struct LocalPhotoTile: View {
                     badge("video.fill")
                 }
             }
-            .aspectRatio(1, contentMode: .fill)
+            .frame(width: side, height: side)
             .clipped()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .frame(minWidth: 44, minHeight: 44)
+        .frame(width: side, height: side)
         .task(id: photo.id) { await load() }
         .accessibilityLabel(photo.isVideo ? "视频" : (photo.isLive ? "实况照片" : "照片"))
     }
@@ -655,9 +650,10 @@ struct LocalPhotoTile: View {
     @MainActor
     private func load() async {
         guard thumbnail == nil else { return }
+        let px = ceil(side * UIScreen.main.scale)
         thumbnail = await ThumbnailLoader.load(
             localIdentifier: photo.id,
-            target: CGSize(width: 240, height: 240)
+            target: CGSize(width: px, height: px)
         )
     }
 }
