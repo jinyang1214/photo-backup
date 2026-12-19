@@ -99,7 +99,7 @@
 		5F113CBF92DB5F51503CEB33 /* RegisterRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegisterRequestTests.swift; sourceTree = "<group>"; };
 		52EA598728E0DBD00BBFCF24 /* BaBe.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BaBe.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2A1D4B575CE07EC22E1F85D5 /* BaBeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BaBeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		9086EB4FABCDA7AC931040E5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		9086EB4FABCDA7AC931040E5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Resources/Assets.xcassets; sourceTree = "<group>"; };
 		/* End PBXFileReference section */
 
 		/* Begin PBXFrameworksBuildPhase section */
