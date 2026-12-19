@@ -64,7 +64,7 @@ struct OnboardingView: View {
                         .foregroundStyle(DSColor.danger)
                     Text(error).font(.caption).foregroundStyle(DSColor.danger)
                 }
-                .accessibilityAddTraits(.isAlert)
+                // 错误文本本身会被读屏朗读；SwiftUI AccessibilityTraits 无 .isAlert 成员（iOS 16 兼容）。
             }
         }
     }
