@@ -120,8 +120,7 @@ enum MetadataReader {
             var fields: [String: String] = [:]
             for item in items {
                 guard let key = item.identifier?.rawValue,
-                      let value = try? await item.load(.stringValue),
-                      let value else { continue }
+                      let value = try? await item.load(.stringValue) else { continue }
                 fields[key] = value
             }
             if !fields.isEmpty { payload["quickTimeMetadata"] = fields }
