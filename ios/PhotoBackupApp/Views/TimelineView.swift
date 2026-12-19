@@ -235,7 +235,7 @@ struct TimelineView: View {
         ) {
             ForEach(0..<4, id: \.self) { _ in
                 DSColor.placeholder
-                    .aspectRatio(0.8, contentMode: .fit)
+                    .aspectRatio(1, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
             }
         }
@@ -394,37 +394,42 @@ struct LocalAlbum: Identifiable, Hashable {
 
 // MARK: - 月份卡片
 
-/// 参考相册类应用的标准样式：竖版大封面 + 左下角张数 + 月份名。
+/// 参考案例（一刻相册）标准样式：居中裁切的 1:1 正方形封面 + 左下角张数 + 月份名。
 struct MonthCard: View {
     let month: PhotoMonthGroup
     @State private var cover: UIImage?
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            DSColor.placeholder
-            if let cover {
-                Image(uiImage: cover)
-                    .resizable()
-                    .scaledToFill()
+        DSColor.placeholder
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let cover {
+                    // 封面在正方形内居中填充并裁切，不再偏下/偏左。
+                    Image(uiImage: cover)
+                        .resizable()
+                        .scaledToFill()
+                }
             }
-            LinearGradient(
-                colors: [Color.black.opacity(0), Color.black.opacity(0.55)],
-                startPoint: .center,
-                endPoint: .bottom
-            )
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(month.count)")
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
-                Text(month.monthName)
-                    .font(.subheadline.weight(.medium))
+            .clipped()
+            .overlay {
+                LinearGradient(
+                    colors: [Color.black.opacity(0), Color.black.opacity(0.55)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
             }
-            .foregroundStyle(.white)
-            .padding(12)
-        }
-        .aspectRatio(0.8, contentMode: .fit)
-        .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .task(id: month.id) { await loadCover() }
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(month.count)")
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                    Text(month.monthName)
+                        .font(.subheadline.weight(.medium))
+                }
+                .foregroundStyle(.white)
+                .padding(12)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .task(id: month.id) { await loadCover() }
     }
 
     @MainActor
@@ -432,7 +437,7 @@ struct MonthCard: View {
         guard cover == nil, let identifier = month.coverIdentifier else { return }
         cover = await ThumbnailLoader.load(
             localIdentifier: identifier,
-            target: CGSize(width: 600, height: 750)
+            target: CGSize(width: 600, height: 600)
         )
     }
 }
