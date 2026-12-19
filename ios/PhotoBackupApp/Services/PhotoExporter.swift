@@ -27,7 +27,7 @@ enum PhotoExporter {
         let isLive: Bool
         let creationDate: Date?
         let location: CLLocation?
-        let mediaSubtype: PHAssetMediaSubtype
+        let mediaSubtypes: PHAssetMediaSubtype
     }
 
     enum ExportError: LocalizedError {
@@ -52,7 +52,7 @@ enum PhotoExporter {
     /// 一个字节不改：配对标识（MakerNote 17 / QuickTime content.identifier）随字节原样保留。
     static func export(asset: PHAsset, into directory: URL) async throws -> ExportResult {
         let resources = PHAssetResource.assetResources(for: asset)
-        let isLive = asset.mediaSubtype.contains(.photoLive)
+        let isLive = asset.mediaSubtypes.contains(.photoLive)
 
         // 必需资源集合：Live Photo = .photo + .pairedVideo；普通照片 = .photo；视频 = .video。
         var required: [PHAssetResource] = []
@@ -89,7 +89,7 @@ enum PhotoExporter {
                 fileURL: file,
                 size: result.size,
                 sha256: result.sha,
-                uti: resource.uti,
+                uti: resource.uniformTypeIdentifier,
                 originalFilename: resource.originalFilename
             ))
         }
@@ -100,7 +100,7 @@ enum PhotoExporter {
             isLive: isLive,
             creationDate: asset.creationDate,
             location: asset.location,
-            mediaSubtype: asset.mediaSubtype
+            mediaSubtypes: asset.mediaSubtypes
         )
     }
 
@@ -110,7 +110,7 @@ enum PhotoExporter {
         _ resource: PHAssetResource,
         to fileURL: URL
     ) async throws -> (size: Int64, sha: String) {
-        let options = PHAssetResourceManagerOptions()
+        let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true // iCloud 未本地化原图：拉原图，不拿缩略图
 
         if resource.type == .pairedVideo || resource.type == .video {
@@ -166,7 +166,7 @@ enum PhotoExporter {
         while true {
             let chunk = try handle.read(upToCount: 1024 * 1024) ?? Data()
             if chunk.isEmpty { break }
-            hasher.update(with: chunk)
+            hasher.update(data: chunk)
             total += Int64(chunk.count)
         }
         guard total > 0 else { throw ExportError.hashMismatch }
