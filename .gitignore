@@ -1,0 +1,27 @@
+# 本机工具链与临时产物，不进入版本库
+.local-tools/
+*.zip
+!ios/PhotoBackup.xcodeproj/**/*.zip
+
+# 服务端运行时数据
+server/data/
+server/bin/
+deploy/data/
+
+# 验收与部署产物
+verify-artifacts/
+build/
+*.ipa
+*.xcarchive/
+*.xcresult/
+
+# 凭据与本机配置
+.env
+deploy/.env
+
+# WorkBuddy 内部工作记忆（不进代码库）
+.workbuddy/
+
+# 系统文件
+.DS_Store
+Thumbs.db

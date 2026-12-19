@@ -1,0 +1,215 @@
+import Foundation
+import CryptoKit
+import CoreLocation
+
+/// tus 2.0 上传编排：登记 → HEAD 查 offset → PATCH 分片 → complete 触发校验。
+/// 备份由用户手动触发、前台运行、可暂停续跑（AC-14），不声明后台全量上传。
+final class TransferService {
+    static let shared = TransferService()
+
+    private let network: NetworkService
+    private let chunkSize: Int64 = 8 * 1024 * 1024 // 8MB，家庭 Wi-Fi 最优（架构 2.4）
+
+    init(network: NetworkService = .shared) {
+        self.network = network
+    }
+
+    struct UploadProgress {
+        let resourceIndex: Int
+        let resourceCount: Int
+        let offset: Int64
+        let total: Int64
+        var fraction: Double { total > 0 ? Double(offset) / Double(total) : 0 }
+    }
+
+    enum TransferError: LocalizedError {
+        case missingUploadURL
+        case offsetMismatch
+        case sessionExpired
+        case checksumUnavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .missingUploadURL: return "服务端未返回 tus 上传地址"
+            case .offsetMismatch: return "上传偏移量冲突"
+            case .sessionExpired: return "上传会话已过期，请重新登记资源"
+            case .checksumUnavailable: return "无法计算文件校验和"
+            }
+        }
+    }
+
+    /// 上传一个资产的必需资源（原样字节，来自 PhotoExporter）。
+    /// - Returns: 上传完成后服务端返回的最新资产汇总态。
+    func upload(
+        baseURL: String,
+        assetId: String,
+        exported: PhotoExporter.ExportResult,
+        onProgress: @escaping (UploadProgress) -> Void,
+        shouldPause: @escaping () -> Bool
+    ) async throws -> Asset {
+        // 元数据只读提取：EXIF 失败降级 nil（F3 尽力而为）；
+        // 但配对标识错配必须抛错，在登记前拦截，避免服务端 409 打断批量或还原出断裂实况。
+        let metadata = try await MetadataReader.read(from: exported)
+        let creationDate = Self.isoString(exported.creationDate)
+        let location = Self.locationJSON(exported.location)
+
+        let total = exported.resources.count
+        for (index, resource) in exported.resources.enumerated() {
+            if shouldPause() { throw CancellationError() }
+
+            // isLive 必须显式传值：静态照片 false 才能从 partial 转 ready；
+            // Live Photo true 时缺 pairedVideo 则服务端保守停在 partial（零丢失红线）。
+            let register = RegisterRequest(
+                type: resource.type,
+                size: resource.size,
+                sha256: resource.sha256,
+                localIdentifier: exported.localIdentifier,
+                isLive: exported.isLive,
+                creationDate: creationDate,
+                location: location,
+                exifJson: metadata.exifJson,
+                contentIdentifier: metadata.contentIdentifier
+            )
+            let result: RegisterResult = try await network.request(
+                baseURL: baseURL,
+                path: "/assets/\(assetId)/resources",
+                method: "POST",
+                body: register
+            )
+
+            if result.dedup {
+                onProgress(UploadProgress(
+                    resourceIndex: index + 1, resourceCount: total,
+                    offset: resource.size, total: resource.size
+                ))
+                continue
+            }
+            guard let uploadPath = result.uploadUrl else { throw TransferError.missingUploadURL }
+            let uploadURL = URL(string: uploadPath, relativeTo: URL(string: baseURL))?.absoluteURL
+                ?? URL(string: baseURL + uploadPath)!
+            let haz = try PhotoExporter.hashFile(resource.fileURL)
+            guard haz.sha == resource.sha256 else { throw TransferError.checksumUnavailable }
+
+            try await uploadChunks(
+                uploadURL: uploadURL,
+                fileURL: resource.fileURL,
+                size: resource.size,
+                resourceIndex: index,
+                resourceCount: total,
+                onProgress: onProgress,
+                shouldPause: shouldPause
+            )
+
+            let complete = CompleteRequest(uploadedSize: resource.size, checksum: resource.sha256)
+            let updated: Asset = try await network.request(
+                baseURL: baseURL,
+                path: "/resources/\(result.resource.id)/complete",
+                method: "PATCH",
+                body: complete
+            )
+            _ = updated // 循环结束返回最后一次汇总态，调用方刷新列表即可
+        }
+
+        let final: Asset = try await network.request(
+            baseURL: baseURL, path: "/assets/\(assetId)", method: "GET"
+        )
+        return final
+    }
+
+    private func uploadChunks(
+        uploadURL: URL,
+        fileURL: URL,
+        size: Int64,
+        resourceIndex: Int,
+        resourceCount: Int,
+        onProgress: @escaping (UploadProgress) -> Void,
+        shouldPause: @escaping () -> Bool
+    ) async throws {
+        var offset = try await queryOffset(uploadURL)
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+            throw TransferError.checksumUnavailable
+        }
+        defer { try? handle.close() }
+
+        while offset < size {
+            if shouldPause() { throw CancellationError() }
+            try handle.seek(toOffset: UInt64(offset))
+            let length = Int(min(chunkSize, size - offset))
+            guard let chunk = try handle.read(upToCount: length), !chunk.isEmpty else {
+                throw TransferError.checksumUnavailable
+            }
+
+            do {
+                let (_, response) = try await network.tusRequest(
+                    absoluteURL: uploadURL,
+                    method: "PATCH",
+                    headers: [
+                        "Upload-Offset": String(offset),
+                        "Content-Type": "application/offset+octet-stream",
+                        "Tus-Resumable": "2.0.0"
+                    ],
+                    body: chunk
+                )
+                guard response.statusCode == 204,
+                      let newOffset = Int64(response.value(forHTTPHeaderField: "Upload-Offset") ?? "") else {
+                    throw TransferError.offsetMismatch
+                }
+                offset = newOffset
+            } catch APIError.conflict(_) {
+                // 409：重新 HEAD 对齐后重试，不覆盖已传字节。
+                offset = try await queryOffset(uploadURL)
+            }
+
+            onProgress(UploadProgress(
+                resourceIndex: resourceIndex, resourceCount: resourceCount,
+                offset: offset, total: size
+            ))
+        }
+    }
+
+    private func queryOffset(_ url: URL) async throws -> Int64 {
+        let (_, response) = try await network.tusRequest(
+            absoluteURL: url, method: "HEAD", headers: ["Tus-Resumable": "2.0.0"], body: nil
+        )
+        guard response.statusCode == 200,
+              let offset = Int64(response.value(forHTTPHeaderField: "Upload-Offset") ?? "") else {
+            throw TransferError.sessionExpired
+        }
+        return offset
+    }
+
+    // MARK: - 元数据序列化
+
+    /// 固定 9 位小数 UTC ISO8601，与后端 utils.FormatISO 的
+    /// "2006-01-02T15:04:05.000000000Z" 逐字一致（字典序 == 时间序）。
+    private static func isoString(_ date: Date?) -> String? {
+        guard let date else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSSSSSSS'Z'"
+        return formatter.string(from: date)
+    }
+
+    /// location 与 DetailViewModel.decodeLocation 的 {"lat":..,"lng":..} 格式双向对齐。
+    private static func locationJSON(_ location: CLLocation?) -> String? {
+        guard let location else { return nil }
+        let payload: [String: Double] = [
+            "lat": location.coordinate.latitude,
+            "lng": location.coordinate.longitude
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+              let string = String(data: data, encoding: .utf8) else { return nil }
+        return string
+    }
+
+    /// assetId：由 PHAsset.localIdentifier 派生的确定性 UUID（幂等键，跨启动稳定）。
+    static func deterministicAssetID(for localIdentifier: String) -> String {
+        let digest = SHA256.hash(data: Data(localIdentifier.utf8))
+        var bytes = Array(digest.prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50 // version 5
+        bytes[8] = (bytes[8] & 0x3F) | 0x80 // variant RFC4122
+        let hex = bytes.map { String(format: "%02x", $0) }.joined()
+        return "\(hex.prefix(8))-\(hex.dropFirst(8).prefix(4))-\(hex.dropFirst(12).prefix(4))-\(hex.dropFirst(16).prefix(4))-\(hex.dropFirst(20))"
+    }
+}

@@ -1,0 +1,165 @@
+import Foundation
+
+/// 所有 /api/v1 调用的单一出口：注入 Bearer、解包 Envelope、按错误码映射。
+/// 40100 通过 NotificationCenter 广播，由 AuthService 清 token 回 Onboarding。
+final class NetworkService {
+    static let shared = NetworkService()
+    static let unauthorizedNotification = Notification.Name("api.unauthorized")
+
+    private let session: URLSession
+    private let decoder: JSONDecoder
+    private let encoder: JSONEncoder
+
+    init(session: URLSession = .shared) {
+        self.session = session
+        self.decoder = JSONDecoder()
+        self.encoder = JSONEncoder()
+    }
+
+    // MARK: - 业务端点（带鉴权）
+
+    func request<T: Decodable>(
+        baseURL: String,
+        path: String,
+        method: String = "GET",
+        query: [URLQueryItem]? = nil,
+        body: (any Encodable)? = nil
+    ) async throws -> T {
+        guard let token = KeychainStore.load() else { throw APIError.unauthorized }
+        let (data, response) = try await send(
+            baseURL: baseURL, path: "/api/v1" + path, method: method, query: query,
+            body: body, token: token, extraHeaders: nil
+        )
+        return try decodeEnvelope(data, response: response)
+    }
+
+    // MARK: - 配对端点（无鉴权）
+
+    func requestWithoutAuth<T: Decodable>(
+        baseURL: String,
+        path: String,
+        method: String = "POST",
+        body: (any Encodable)? = nil
+    ) async throws -> T {
+        let (data, response) = try await send(
+            baseURL: baseURL, path: "/api/v1" + path, method: method, query: nil,
+            body: body, token: nil, extraHeaders: nil
+        )
+        return try decodeEnvelope(data, response: response)
+    }
+
+    /// 健康检查唯一正确完整路径为 /api/v1/health（routes.go engine.GET("/api/v1/health")、
+    /// SPEC §12；openapi servers base=/api/v1 + path=/health）。不走 Envelope 包络、无需鉴权。
+    /// baseURL 是 origin（由 AuthService.normalize 补 scheme、去尾斜杠），所以这里必须带 /api/v1。
+    func healthCheck(baseURL: String) async throws {
+        let (data, response) = try await send(
+            baseURL: baseURL, path: "/api/v1/health", method: "GET", query: nil,
+            body: nil, token: nil, extraHeaders: nil
+        )
+        guard response.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["status"] as? String == "ok" else {
+            throw APIError.server("健康检查未通过")
+        }
+    }
+
+    // MARK: - tus 传输层（需返回原始 header，不走 Envelope）
+
+    func tusRequest(
+        absoluteURL: URL,
+        method: String,
+        headers: [String: String],
+        body: Data?
+    ) async throws -> (Data, HTTPURLResponse) {
+        var req = URLRequest(url: absoluteURL)
+        req.httpMethod = method
+        if let token = KeychainStore.load() {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        headers.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
+        req.httpBody = body
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse else {
+                throw APIError.transport("响应不是 HTTP")
+            }
+            if http.statusCode == 401 {
+                NotificationCenter.default.post(name: Self.unauthorizedNotification, object: nil)
+                throw APIError.unauthorized
+            }
+            return (data, http)
+        } catch let e as APIError {
+            throw e
+        } catch {
+            throw APIError.transport(error.localizedDescription)
+        }
+    }
+
+    // MARK: - 内部
+
+    private func send(
+        baseURL: String,
+        path: String,
+        method: String,
+        query: [URLQueryItem]?,
+        body: (any Encodable)?,
+        token: String?,
+        extraHeaders: [String: String]?
+    ) async throws -> (Data, HTTPURLResponse) {
+        guard var components = URLComponents(string: baseURL + path) else {
+            throw APIError.badRequest("URL 构造失败")
+        }
+        components.queryItems = query
+        guard let url = components.url else { throw APIError.badRequest("URL 构造失败") }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        extraHeaders?.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
+        if let body {
+            do { req.httpBody = try encoder.encode(AnyEncodable(body)) }
+            catch { throw APIError.badRequest("请求体编码失败") }
+        }
+
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse else {
+                throw APIError.transport("响应不是 HTTP")
+            }
+            if http.statusCode == 401 {
+                NotificationCenter.default.post(name: Self.unauthorizedNotification, object: nil)
+                throw APIError.unauthorized
+            }
+            return (data, http)
+        } catch let e as APIError {
+            throw e
+        } catch {
+            throw APIError.transport(error.localizedDescription)
+        }
+    }
+
+    private func decodeEnvelope<T: Decodable>(_ data: Data, response: HTTPURLResponse) throws -> T {
+        let envelope: APIEnvelope<T>
+        do {
+            envelope = try decoder.decode(APIEnvelope<T>.self, from: data)
+        } catch {
+            throw APIError.decoded("响应解析失败：\(error.localizedDescription)")
+        }
+        guard envelope.code == 0 else {
+            throw APIError(code: envelope.code, message: envelope.message)
+        }
+        guard let value = envelope.data else {
+            throw APIError.decoded("响应缺少 data 字段")
+        }
+        return value
+    }
+}
+
+/// 型擦除包装，使 (any Encodable) 可被 JSONEncoder 编码。
+private struct AnyEncodable: Encodable {
+    let value: any Encodable
+    init(_ value: any Encodable) { self.value = value }
+    func encode(to encoder: Encoder) throws { try value.encode(to: encoder) }
+}

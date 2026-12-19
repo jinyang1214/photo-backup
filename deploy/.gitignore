@@ -1,0 +1,13 @@
+# 本地环境变量与密钥，禁止提交
+.env
+.env.local
+
+# 运行数据与备份产物，禁止提交
+data/
+backups/
+*.log
+verify-artifacts/
+
+# NAS 上编辑产生的临时文件
+*.swp
+.DS_Store

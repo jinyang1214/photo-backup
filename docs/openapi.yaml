@@ -1,0 +1,730 @@
+openapi: 3.0.3
+info:
+  title: 个人 iPhone 相册备份系统 API
+  version: 1.0.0
+  description: |
+    Phase 2 最终实现契约。与 docs/SPEC.md 第 5 节端点清单逐字一致（9 个应用端点）。
+    另有 /health（SPEC 第 12 节 E2E 步骤 1 调用，第 5 节清单未列）与 tus 2.0 传输层端点（SPEC 第 4 节锁定协议，属传输层非应用层端点）单独标注。
+    所有端点 Base Path /api/v1。统一响应包络 {code, message, data}。鉴权 Authorization: Bearer <token>。
+servers:
+  - url: https://nas.local/api/v1
+    description: 局域网（首备必用）
+  - url: https://tailscale-ip/api/v1
+    description: Tailscale 外网（仅增量与下载）
+security:
+  - BearerAuth: []
+tags:
+  - name: 配对
+  - name: 资产
+  - name: 资源
+  - name: 清单与统计
+  - name: 辅助
+  - name: tus传输
+paths:
+  # ========== SPEC §5 锁定的 9 个应用端点 ==========
+  /auth/pair:
+    post:
+      tags: [配对]
+      summary: 设备配对码换取 Bearer Token
+      description: |
+        客户端传入 NAS 屏幕上生成的一次性配对码（5 分钟有效、单次使用）与设备名。
+        服务端只存 token 的 SHA-256（devices.token_hash），明文 token 仅此响应返回一次，客户端存 iOS Keychain。
+        配对码本身也只存哈希（devices.pair_code_hash）。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PairRequest' }
+            examples:
+              配对请求: { value: { pairCode: '482913', deviceName: '我的 iPhone 15' } }
+      responses:
+        '200':
+          description: 配对成功
+          headers:
+            Cache-Control: { schema: { type: string, example: 'no-store' } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/PairData' }
+              examples:
+                配对成功:
+                  value:
+                    code: 0
+                    message: ok
+                    data:
+                      token: 'eyJhbGciOi...（仅此一次返回）'
+                      deviceId: 'd-8f3a2c1e'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/PairFailed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /assets:
+    get:
+      tags: [资产]
+      summary: 增量拉取资产清单（变更后）
+      description: |
+        按 since 游标拉取变更资产。首次不传 since 返回全量第一页。
+        响应字段严格为 assets[] 与 nextCursor（与 SPEC §5 一致）。nextCursor 为空字符串表示已拉完。
+        客户端用 assets[].status 驱动七态展示（见 UIUX.md 权威映射表 9.5 节），不得自行推断其它状态。
+      parameters:
+        - $ref: '#/components/parameters/Since'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/AssetListData' }
+              examples:
+                增量拉取:
+                  value:
+                    code: 0
+                    message: ok
+                    data:
+                      assets:
+                        - id: 'a-01'
+                          deviceId: 'd-8f3a2c1e'
+                          localIdentifier: 'C1A2B3D4-.../L0/001'
+                          status: partial
+                          isLive: true
+                          creationDate: '2026-12-19T09:41:00+08:00'
+                          location: '{"lat":22.5431,"lng":114.0579}'
+                          contentIdentifier: 'A1B2C3D4-1111-2222-3333-444455556666'
+                          sha256: '9f8e...（资产级摘要）'
+                          updatedAt: '2026-12-19T10:02:11Z'
+                      nextCursor: '2026-12-19T10:00:00.000Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /assets/{assetId}:
+    parameters:
+      - $ref: '#/components/parameters/AssetId'
+    get:
+      tags: [资产]
+      summary: 资产详情（含汇总态）
+      description: 返回单个资产及其汇总态 status。资源级清单请另调 GET /assets/{assetId}/resources（七态详情数据源）。
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/Asset' }
+              examples:
+                部分备份资产:
+                  value:
+                    code: 0
+                    message: ok
+                    data:
+                      id: 'a-01'
+                      deviceId: 'd-8f3a2c1e'
+                      localIdentifier: 'C1A2B3D4-.../L0/001'
+                      status: partial
+                      isLive: true
+                      creationDate: '2026-12-19T09:41:00+08:00'
+                      location: '{"lat":22.5431,"lng":114.0579}'
+                      exifJson: '{"MakerNote":{"17":"A1B2C3D4-..."},"Exif":{"DateTimeOriginal":"2026:12:19 09:41:00"}}'
+                      contentIdentifier: 'A1B2C3D4-1111-2222-3333-444455556666'
+                      sha256: '9f8e...'
+                      updatedAt: '2026-12-19T10:02:11Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assets/{assetId}/resources:
+    parameters:
+      - $ref: '#/components/parameters/AssetId'
+    get:
+      tags: [资源]
+      summary: 资源级清单（七态详情数据源）
+      description: |
+        返回该资产下全部资源行。UI 详情面板据此展示"照片已传/视频未传"及可选资源状态。
+        资产若不存在返回 404；资产存在但无资源返回空数组（此时 asset.status=pending）。
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [resources]
+                        properties:
+                          resources:
+                            type: array
+                            items: { $ref: '#/components/schemas/Resource' }
+              examples:
+                实况双资源一ready一pending:
+                  value:
+                    code: 0
+                    message: ok
+                    data:
+                      resources:
+                        - id: 'r-photo-01'
+                          assetId: 'a-01'
+                          type: photo
+                          size: 2421880
+                          sha256: 'aaaa...'
+                          status: ready
+                          offset: 2421880
+                          storagePath: 'blobs/aa/aaaa....bin'
+                          isRequired: true
+                        - id: 'r-video-01'
+                          assetId: 'a-01'
+                          type: pairedVideo
+                          size: 1887436
+                          sha256: 'bbbb...'
+                          status: pending
+                          offset: 0
+                          storagePath: null
+                          isRequired: true
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [资源]
+      summary: 登记资源（tus 上传前）
+      description: |
+        幂等键为 (assetId, type)。重复登记同一资源返回 200 且 dedup=true、不新建行。
+        若 assetId 对应资产不存在，本端点在单个 BEGIN IMMEDIATE 事务内隐式创建该资产（status=pending），
+        因为 SPEC §5 未设 POST /assets，资产创建折叠进资源登记（见 technical-research.md 7.2 节决策说明）。
+        请求体 sha256 若命中已有 blob（另一资源已传相同内容），返回 dedup=true 且 uploadUrl 为空，服务端直接复用 blob。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResourceRegister' }
+            examples:
+              登记实况静态图: { value: { type: 'photo', size: 2421880, sha256: 'aaaa...（64位小写hex）' } }
+      responses:
+        '200':
+          description: 已存在（幂等命中或秒传去重）
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/RegisterResult' }
+        '201':
+          description: 登记成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/RegisterResult' }
+              examples:
+                返回tus地址:
+                  value:
+                    code: 0
+                    message: ok
+                    data:
+                      resource:
+                        id: 'r-video-01'
+                        assetId: 'a-01'
+                        type: pairedVideo
+                        size: 1887436
+                        sha256: 'bbbb...'
+                        status: pending
+                        offset: 0
+                        storagePath: null
+                        isRequired: true
+                      dedup: false
+                      uploadUrl: '/api/v1/uploads/u-7c1e9a'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /resources/{resourceId}/complete:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    patch:
+      tags: [资源]
+      summary: 分片上传完成，触发校验并回传资产新汇总态
+      description: |
+        SPEC §5 锁定为 PATCH（非 POST）。服务端在单个 BEGIN IMMEDIATE 事务内完成：
+        校验 uploadedSize==resources.size 且 checksum==resources.sha256 → 置该资源 ready、offset=size、
+        按必需资源集合重算 assets.status（全部必需 ready 才 ready，部分 ready 则 partial）→ 提交 → 返回新 Asset。
+        任何必需资源缺失或校验失败时绝不标记 ready，也不静默降级为静态图。
+        重复调用且 checksum 相同视为幂等成功，返回当前 Asset 而非错误。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompleteRequest' }
+            examples:
+              视频上传完成:
+                value: { uploadedSize: 1887436, checksum: 'bbbb...（64位小写hex）' }
+      responses:
+        '200':
+          description: 校验通过，返回资产新汇总态
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/Asset' }
+              examples:
+                两资源齐备转ready:
+                  value:
+                    code: 0
+                    message: ok
+                    data:
+                      id: 'a-01'
+                      status: ready
+                      isLive: true
+                      sha256: '9f8e...'
+                      updatedAt: '2026-12-19T10:05:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /resources/{resourceId}/content:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [资源]
+      summary: 下载资源原始字节（支持 Range）
+      description: |
+        返回 blob 原始字节，服务端不做任何转码/重编码（零丢失红线）。
+        Range 语义：支持 bytes=start-end、bytes=start-、bytes=-suffix 三种形式；仅支持单段，多段按整文件 200 处理。
+        - 有合法 Range → 206 + Content-Range: bytes start-end/total + Accept-Ranges: bytes + Content-Length + ETag
+        - Range 起点越界/格式非法 → 416 + Content-Range: bytes */total + 空体
+        - 无 Range → 200 全量 + Accept-Ranges: bytes + ETag
+        - If-None-Match 命中 ETag（值为资源 sha256 加双引号）→ 304 无体
+        ETag 使用资源 sha256，客户端下载后逐字节校验哈希。
+      parameters:
+        - name: Range
+          in: header
+          required: false
+          schema: { type: string }
+          examples:
+            从1MB续传: { value: 'bytes=1048576-' }
+            定长分片: { value: 'bytes=0-1048575' }
+            末尾1KB: { value: 'bytes=-1024' }
+        - name: If-None-Match
+          in: header
+          required: false
+          schema: { type: string }
+          example: '"bbbb..."'
+      responses:
+        '200':
+          description: 完整字节流
+          headers:
+            Accept-Ranges: { $ref: '#/components/headers/AcceptRanges' }
+            ETag: { $ref: '#/components/headers/ETag' }
+            Content-Length: { schema: { type: integer, format: int64 } }
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+        '206':
+          description: 部分字节流
+          headers:
+            Content-Range: { $ref: '#/components/headers/ContentRange' }
+            Accept-Ranges: { $ref: '#/components/headers/AcceptRanges' }
+            ETag: { $ref: '#/components/headers/ETag' }
+            Content-Length: { schema: { type: integer, format: int64 } }
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+        '304': { description: ETag 命中，未修改 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '416':
+          description: Range 不可满足
+          headers:
+            Content-Range: { schema: { type: string, example: 'bytes */1887436' } }
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/Envelope' } }
+  /manifest:
+    get:
+      tags: [清单与统计]
+      summary: 全量/增量清单导出（还原校验用）
+      description: |
+        导出用于 F3 完整性校验的清单：每个资产的 status、content_identifier、exif_json、资源 sha256 列表。
+        客户端据此比对本机原件与服务端字节，生成可归档校验报告。
+      parameters:
+        - $ref: '#/components/parameters/Since'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/ManifestData' }
+              examples:
+                清单导出:
+                  value:
+                    code: 0
+                    message: ok
+                    data:
+                      nextCursor: '2026-12-19T10:00:00.000Z'
+                      items:
+                        - assetId: 'a-01'
+                          status: ready
+                          isLive: true
+                          contentIdentifier: 'A1B2C3D4-...'
+                          creationDate: '2026-12-19T09:41:00+08:00'
+                          sha256: '9f8e...'
+                          resources:
+                            - { type: photo, size: 2421880, sha256: 'aaaa...', status: ready }
+                            - { type: pairedVideo, size: 1887436, sha256: 'bbbb...', status: ready }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /stats:
+    get:
+      tags: [清单与统计]
+      summary: 备份统计（总数/实况数/通过数/失败项）
+      description: 对应 AC-08 校验报告数据源。failedItems 列出必需资源 failed 的资产（可选资源失败不列入）。
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/StatsData' }
+              examples:
+                统计:
+                  value:
+                    code: 0
+                    message: ok
+                    data:
+                      assetCount: 12480
+                      livePhotoCount: 3211
+                      readyCount: 12190
+                      partialCount: 12
+                      failedCount: 3
+                      sizeBytes: 187904819200
+                      failedItems:
+                        - { assetId: 'a-77', reason: 'required_resource_failed', resourceType: pairedVideo }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  # ========== 辅助端点（SPEC §12 E2E 步骤 1 引用，§5 清单未列） ==========
+  /health:
+    tags: [辅助]
+    get:
+      summary: 健康检查（SPEC 第 12 节 E2E 步骤 1）
+      security: []
+      responses:
+        '200':
+          description: 服务存活
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  version: { type: string, example: '1.0.0' }
+  # ========== tus 2.0 传输层端点（SPEC §4 锁定协议；非 §5 应用端点） ==========
+  /uploads:
+    options:
+      tags: [tus传输]
+      summary: tus 能力探测（OPTIONS preflight）
+      security: []
+      responses:
+        '204':
+          description: 支持 tus 2.0
+          headers:
+            Tus-Resumable: { schema: { type: string, example: '2.0.0' } }
+            Tus-Version: { schema: { type: string, example: '2.0.0' } }
+            Tus-Max-Size: { schema: { type: integer, format: int64, example: 1099511627776 } }
+            Tus-Extension: { schema: { type: string, example: 'creation,creation-defer-length,expiration' } }
+    post:
+      tags: [tus传输]
+      summary: 创建 tus 上传会话
+      description: |
+        推荐路径是先 POST /assets/{assetId}/resources 取得 uploadUrl，本端点供 tus 客户端兼容使用。
+        必须在 Upload-Metadata 携带 resourceId（base64）、sha256（base64）与 filename（base64）。
+        响应 Location 为会话 URL 尾段。
+      parameters:
+        - name: Upload-Length
+          in: header
+          required: true
+          schema: { type: integer, format: int64 }
+        - name: Upload-Metadata
+          in: header
+          required: true
+          schema: { type: string }
+          example: 'resourceId ci0wMQ==,sha256 YWJj...,filename cGhvdG8uaGVpYw=='
+      responses:
+        '201':
+          description: 会话已创建
+          headers:
+            Location: { schema: { type: string, example: '/api/v1/uploads/u-7c1e9a' } }
+            Tus-Resumable: { schema: { type: string, example: '2.0.0' } }
+  /uploads/{uploadId}:
+    parameters:
+      - name: uploadId
+        in: path
+        required: true
+        schema: { type: string }
+    head:
+      tags: [tus传输]
+      summary: 查询上传偏移量（断点续传核心）
+      description: |
+        客户端重启后先 HEAD 拿到服务端 Upload-Offset，从该字节继续 PATCH。
+        响应必须带 Cache-Control: no-store 防缓存陈旧 offset。会话过期或被清理返回 404（客户端需重新登记资源）。
+      responses:
+        '200':
+          description: 会话有效
+          headers:
+            Upload-Offset: { schema: { type: integer, format: int64 } }
+            Upload-Length: { schema: { type: integer, format: int64 } }
+            Tus-Resumable: { schema: { type: string, example: '2.0.0' } }
+            Cache-Control: { schema: { type: string, example: 'no-store' } }
+        '404': { description: 会话不存在或已过期 }
+    patch:
+      tags: [tus传输]
+      summary: 追加分片字节
+      description: |
+        Content-Type 必须为 application/offset+octet-stream。
+        Upload-Offset 必须与服务端当前 offset 完全一致，否则 409 Conflict（客户端应重新 HEAD 对齐后重试，不得覆盖已传字节）。
+        成功追加后返回 204 + 新 Upload-Offset。最后一片传完后由 PATCH /resources/{id}/complete 触发校验与汇总态更新。
+      parameters:
+        - name: Upload-Offset
+          in: header
+          required: true
+          schema: { type: integer, format: int64 }
+        - name: Content-Type
+          in: header
+          required: true
+          schema: { type: string, example: 'application/offset+octet-stream' }
+      requestBody:
+        required: true
+        content:
+          application/offset+octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '204':
+          description: 分片已追加
+          headers:
+            Upload-Offset: { schema: { type: integer, format: int64 } }
+            Tus-Resumable: { schema: { type: string, example: '2.0.0' } }
+        '409': { description: Upload-Offset 不匹配，需重新 HEAD }
+        '413': { description: 分片超过 Tus-Max-Size }
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: |
+        规范：Authorization: Bearer <token>。token 由 POST /auth/pair 一次性返回，客户端存 iOS Keychain。
+        服务端只存 token 的 SHA-256（devices.token_hash），不存明文。缺失/无效返回 401 + WWW-Authenticate: Bearer。
+  parameters:
+    Since:
+      name: since
+      in: query
+      required: false
+      schema: { type: string, format: date-time }
+      description: 增量游标（ISO8601）。不传返回全量第一页。
+    AssetId:
+      name: assetId
+      in: path
+      required: true
+      schema: { type: string }
+      description: 客户端生成的 UUID（建议用 PHAsset.localIdentifier 的确定性 UUID），作为资产幂等键
+    ResourceId:
+      name: resourceId
+      in: path
+      required: true
+      schema: { type: string }
+  headers:
+    AcceptRanges:
+      description: 服务端支持 Range 请求
+      schema: { type: string, example: bytes }
+    ETag:
+      description: 资源 sha256 加双引号
+      schema: { type: string, example: '"bbbb..."' }
+    ContentRange:
+      description: 返回字节区间与总长
+      schema: { type: string, example: 'bytes 1048576-1887435/1887436' }
+  responses:
+    BadRequest:
+      description: 请求体/参数非法（code 40001）
+      content:
+        application/json: { schema: { $ref: '#/components/schemas/Envelope' } }
+    PairFailed:
+      description: 配对码错误/过期/已使用（code 40101）
+      headers:
+        WWW-Authenticate: { schema: { type: string, example: 'Bearer error="invalid_pair_code"' } }
+      content:
+        application/json: { schema: { $ref: '#/components/schemas/Envelope' } }
+    Unauthorized:
+      description: 缺少或无效 Bearer token（code 40100）
+      headers:
+        WWW-Authenticate: { schema: { type: string, example: 'Bearer error="invalid_token"' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Envelope' }
+          example: { code: 40100, message: 'missing or invalid bearer token', data: null }
+    NotFound:
+      description: 资产/资源不存在（code 40400）
+      content:
+        application/json: { schema: { $ref: '#/components/schemas/Envelope' } }
+    Conflict:
+      description: 幂等冲突/偏移量不匹配/配对码已用（code 40900）
+      content:
+        application/json: { schema: { $ref: '#/components/schemas/Envelope' } }
+    TooLarge:
+      description: 文件/分片超限（code 41300）
+      content:
+        application/json: { schema: { $ref: '#/components/schemas/Envelope' } }
+    ValidationFailed:
+      description: sha256/size 校验失败（code 42200）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Envelope' }
+          example: { code: 42200, message: 'checksum mismatch: expected bbbb..., got cccc...', data: null }
+  schemas:
+    Envelope:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: integer, description: '0=成功；非0=错误码（见 technical-research.md 7.3 错误码表）' }
+        message: { type: string }
+        data: { nullable: true, description: '业务数据；错误时常为 null' }
+    PairRequest:
+      type: object
+      required: [pairCode, deviceName]
+      properties:
+        pairCode: { type: string, minLength: 6, maxLength: 6, description: NAS 生成的一次性 6 位配对码 }
+        deviceName: { type: string, minLength: 1, maxLength: 64 }
+    PairData:
+      type: object
+      required: [token, deviceId]
+      properties:
+        token: { type: string, description: '长期 token，仅此一次明文返回，客户端存 Keychain' }
+        deviceId: { type: string }
+    AssetStatus:
+      type: string
+      enum: [pending, partial, ready, deleted]
+      description: '与 database.md 七态派生规则一致；UI 七态由客户端按 9.5 优先级派生，服务端只给这四态'
+    Asset:
+      type: object
+      required: [id, deviceId, status, isLive]
+      properties:
+        id: { type: string }
+        deviceId: { type: string }
+        localIdentifier: { type: string, description: 'iOS PHAsset.localIdentifier（明文，仅本机与自有 NAS 可见）' }
+        status: { $ref: '#/components/schemas/AssetStatus' }
+        isLive: { type: boolean }
+        creationDate: { type: string, format: date-time, nullable: true }
+        location: { type: string, nullable: true, description: 'JSON 字符串 {"lat":..,"lng":..}' }
+        exifJson: { type: string, nullable: true, description: 'EXIF/MakerNote/QuickTime 配对字段快照 JSON' }
+        contentIdentifier: { type: string, nullable: true, description: '实况配对编号 UUID（来自 MakerNote 键17 与 QuickTime content.identifier）' }
+        sha256: { type: string, nullable: true, description: '资产级摘要：必需资源 sha256 排序后拼接再哈希' }
+        updatedAt: { type: string, format: date-time }
+    ResourceType:
+      type: string
+      enum: [photo, pairedVideo, video, alternatePhoto, audio, fullSizePhoto, fullSizePairedVideo, adjustmentData]
+      description: '必需类型 = photo/pairedVideo/video；其余为可选（七态错误口径）'
+    Resource:
+      type: object
+      required: [id, assetId, type, size, sha256, status, isRequired]
+      properties:
+        id: { type: string }
+        assetId: { type: string }
+        type: { $ref: '#/components/schemas/ResourceType' }
+        size: { type: integer, format: int64 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        status: { type: string, enum: [pending, uploading, ready, failed] }
+        offset: { type: integer, format: int64, description: '已上传字节偏移；断点续传与部分备份判定用' }
+        storagePath: { type: string, nullable: true, description: 'blob 相对路径 blobs/<前2位>/<sha>.bin' }
+        isRequired: { type: boolean, description: 'true=必需资源（photo/pairedVideo/video）' }
+    ResourceRegister:
+      type: object
+      required: [type, size, sha256]
+      properties:
+        type: { $ref: '#/components/schemas/ResourceType' }
+        size: { type: integer, format: int64, minimum: 1 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+    RegisterResult:
+      type: object
+      required: [resource, dedup]
+      properties:
+        resource: { $ref: '#/components/schemas/Resource' }
+        dedup: { type: boolean, description: 'true=服务端已有相同 sha256 或该 (assetId,type) 已登记，无需上传' }
+        uploadUrl: { type: string, nullable: true, description: 'tus 会话 URL；dedup=true 时为 null' }
+    CompleteRequest:
+      type: object
+      required: [uploadedSize, checksum]
+      properties:
+        uploadedSize: { type: integer, format: int64, minimum: 0 }
+        checksum: { type: string, pattern: '^[a-f0-9]{64}$', description: '客户端对已上传字节计算的 SHA-256，必须等于登记时的 sha256' }
+    AssetListData:
+      type: object
+      required: [assets, nextCursor]
+      properties:
+        assets: { type: array, items: { $ref: '#/components/schemas/Asset' } }
+        nextCursor: { type: string, description: '空字符串表示已拉完' }
+    ManifestItem:
+      type: object
+      required: [assetId, status, resources]
+      properties:
+        assetId: { type: string }
+        status: { $ref: '#/components/schemas/AssetStatus' }
+        isLive: { type: boolean }
+        contentIdentifier: { type: string, nullable: true }
+        creationDate: { type: string, format: date-time, nullable: true }
+        exifJson: { type: string, nullable: true }
+        sha256: { type: string, nullable: true }
+        resources:
+          type: array
+          items:
+            type: object
+            required: [type, size, sha256, status]
+            properties:
+              type: { $ref: '#/components/schemas/ResourceType' }
+              size: { type: integer, format: int64 }
+              sha256: { type: string }
+              status: { type: string, enum: [pending, uploading, ready, failed] }
+    ManifestData:
+      type: object
+      required: [nextCursor, items]
+      properties:
+        nextCursor: { type: string, description: '空字符串表示已拉完' }
+        items: { type: array, items: { $ref: '#/components/schemas/ManifestItem' } }
+    StatsData:
+      type: object
+      required: [assetCount, livePhotoCount, readyCount, partialCount, failedCount, sizeBytes]
+      properties:
+        assetCount: { type: integer }
+        livePhotoCount: { type: integer }
+        readyCount: { type: integer }
+        partialCount: { type: integer }
+        failedCount: { type: integer, description: '仅计必需资源 failed 的资产（AC-10）' }
+        sizeBytes: { type: integer, format: int64 }
+        failedItems:
+          type: array
+          items:
+            type: object
+            properties:
+              assetId: { type: string }
+              reason: { type: string, enum: [required_resource_failed] }
+              resourceType: { type: string }

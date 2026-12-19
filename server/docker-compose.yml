@@ -1,0 +1,23 @@
+services:
+  backup:
+    build: .
+    container_name: iphone-photo-backup
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      LISTEN_ADDR: ":8080"
+      DB_PATH: "/data/backup.db"
+      BLOB_ROOT: "/data/blobs"
+      STAGING_ROOT: "/data/staging"
+      PAIR_CODE: "123456"
+      PAIR_CODE_TTL_SECONDS: "300"
+      TUS_MAX_SIZE: "1099511627776"
+      MAX_CHUNK_SIZE: "16777216"
+      PAGE_SIZE: "200"
+      LOG_LEVEL: "info"
+      CORS_ORIGIN: "http://localhost:5173"
+    volumes:
+      # 生产部署：把 /data/backup.db 放到 NAS SSD 卷，/data/blobs 放到 RAID 存储池。
+      # 禁止把 SQLite 数据库文件放在 NFS/SMB 网络挂载上（文件锁失效）。
+      - ./data:/data

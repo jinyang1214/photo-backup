@@ -1,0 +1,56 @@
+# 个人 iPhone 相册备份系统 - NAS 部署编排
+# 使用方式：cd deploy && cp .env.example .env && 编辑 .env && docker compose up -d --build
+# 构建上下文为仓库根目录（..），只把 server/ 拷进构建阶段，避免把交付文档打进镜像。
+# 版本化镜像 tag 用于回滚：改 .env 的 IMAGE_TAG 后执行 docker compose up -d（不要加 --build）。
+services:
+  backup:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: iphone-photo-backup:${IMAGE_TAG:-1.0.0}
+    container_name: iphone-photo-backup
+    user: "${PUID:-10001}:${PGID:-10001}"
+    restart: unless-stopped
+    stop_grace_period: 15s
+    ports:
+      # 路由器不做端口转发即无公网暴露；NAS 防火墙应只允许局域网网段与 Tailscale 网段访问 8080。
+      - "${HOST_BIND_IP:-0.0.0.0}:8080:8080"
+    environment:
+      LISTEN_ADDR: ":8080"
+      DB_PATH: "/data/db/backup.db"
+      BLOB_ROOT: "/data/blobs"
+      # staging 必须与 BLOB_ROOT 在同一挂载卷内：complete 时用 os.Rename 提升分片，跨卷会 EXDEV 失败。
+      STAGING_ROOT: "/data/blobs/staging"
+      PAIR_CODE: "${PAIR_CODE:-}"
+      PAIR_CODE_TTL_SECONDS: "${PAIR_CODE_TTL_SECONDS:-300}"
+      TUS_MAX_SIZE: "${TUS_MAX_SIZE:-1099511627776}"
+      MAX_CHUNK_SIZE: "${MAX_CHUNK_SIZE:-16777216}"
+      PAGE_SIZE: "${PAGE_SIZE:-200}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      CORS_ORIGIN: "${CORS_ORIGIN:-http://localhost:5173}"
+      TZ: "${TZ:-UTC}"
+    volumes:
+      # SQLite 主库与 WAL/SHM 同目录，必须落 NAS 本地 SSD 卷，禁止 NFS/SMB 网络挂载。
+      - "${NAS_SSD_DATA_PATH:-./data/db}:/data/db:rw"
+      # 原始字节 blob 与 tus 分片暂存同卷，落 RAID 存储池，容量按相册规模预留。
+      - "${NAS_RAID_BLOB_PATH:-./data/blobs}:/data/blobs:rw"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/api/v1/health | grep -q '\"status\":\"ok\"'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # 资源限制：NAS 内存与 CPU 有限，禁止服务挤占 NAS 其它套件。
+    mem_limit: 1g
+    mem_reservation: 256m
+    cpus: 2.0
+    pids_limit: 200
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

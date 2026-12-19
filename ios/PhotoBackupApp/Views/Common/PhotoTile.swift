@@ -1,0 +1,91 @@
+import SwiftUI
+import Photos
+import UIKit
+
+/// 照片格子：缩略图 + 七态角标 + Live 徽章 + 编辑态标记。
+/// 注意：此处 PHImageManager 仅用于"显示缩略图"，绝不作为上传源。
+/// 上传源唯一入口是 PhotoExporter（PHAssetResourceManager 原始字节）。
+struct PhotoTile: View {
+    let asset: Asset
+    let state: BackupState
+    /// 由本机 PHAsset 元数据判定（AppState.isVideo），默认 false 保持既有调用点不变。
+    var isVideo: Bool = false
+    let onTap: () -> Void
+    @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 16
+
+    @State private var thumbnail: UIImage?
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack(alignment: .topLeading) {
+                Group {
+                    if let thumbnail {
+                        Image(uiImage: thumbnail)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        DSColor.placeholder
+                            .overlay(Image(systemName: "photo").font(.title3).foregroundStyle(DSColor.fg2))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+
+                if asset.isLive {
+                    Image(systemName: "livephoto")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .shadow(radius: 1)
+                        .padding(4)
+                } else if isVideo {
+                    Image(systemName: "video.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .shadow(radius: 1)
+                        .padding(4)
+                        .accessibilityLabel("视频")
+                }
+
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        StatusBadge(state: state, size: badgeSize)
+                            .padding(4)
+                            .background(DSColor.background.opacity(0.6), in: Circle())
+                    }
+                }
+            }
+            .aspectRatio(1, contentMode: .fill)
+            .clipped()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(minWidth: 44, minHeight: 44)
+        .task { await loadThumbnail() }
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        let date = asset.creationDate?.formatted(date: .abbreviated, time: .omitted) ?? "未知日期"
+        let kind = isVideo ? "视频" : "照片"
+        return "\(date) 的\(kind)，\(state.label)"
+    }
+
+    /// 仅显示用途：PHImageManager 提供缓存后的缩略图，不参与任何上传/还原链路。
+    private func loadThumbnail() async {
+        guard let id = asset.localIdentifier else { return }
+        guard let phAsset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else { return }
+        let target = CGSize(width: 240, height: 240)
+        _ = await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            PHImageManager.default().requestImage(
+                for: phAsset, targetSize: target, contentMode: .aspectFill, options: nil
+            ) { image, _ in
+                if let image {
+                    DispatchQueue.main.async { thumbnail = image }
+                }
+                c.resume()
+            }
+        }
+    }
+}

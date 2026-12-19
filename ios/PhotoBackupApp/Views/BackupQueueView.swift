@@ -1,0 +1,166 @@
+import SwiftUI
+
+/// P2 备份状态 / 任务队列（核心页）：进度 + 控制 + 队列 + 校验报告入口。
+struct BackupQueueView: View {
+    @ObservedObject var app: AppState
+    @State private var showReport = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    BackupStatusBar(stats: app.stats, errorMessage: app.errorMessage) {
+                        showReport = true
+                    }
+                    progressSection
+                    controls
+                    queueSection
+                }
+                .padding(16)
+            }
+            .background(DSColor.background)
+            .navigationTitle("备份")
+            .navigationBarTitleDisplayMode(.large)
+            .sheet(isPresented: $showReport) { reportSheet }
+            .task { await app.loadStats() }
+        }
+    }
+
+    private var progressSection: some View {
+        VStack(spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("已备份").font(.caption).foregroundStyle(DSColor.fg2)
+                    Text("\(app.stats?.readyCount ?? 0) / \(app.stats?.assetCount ?? 0)")
+                        .font(.system(.title2, design: .monospaced)).monospacedDigit()
+                }
+                Spacer()
+                if app.backup.isRunning {
+                    ProgressView(value: app.backup.total > 0 ? Double(app.backup.completed) / Double(app.backup.total) : 0)
+                        .progressViewStyle(.circular)
+                        .frame(width: 44, height: 44)
+                }
+            }
+            if let stats = app.stats {
+                HStack(spacing: 16) {
+                    statCell("实况", "\(stats.livePhotoCount)")
+                    statCell("部分备份", "\(stats.partialCount)")
+                    statCell("失败", "\(stats.failedCount)")
+                    statCell("容量", formattedSize(stats.sizeBytes))
+                }
+            }
+        }
+        .padding(16)
+        .background(DSColor.surface, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func statCell(_ title: String, _ value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(DSColor.fg2)
+            Text(value)
+                .font(.system(.footnote, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(DSColor.fg)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var controls: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                Button {
+                    if app.backup.isRunning {
+                        if app.backup.isPaused { app.backup.resume() } else { app.backup.pause() }
+                    } else {
+                        app.startBackup()
+                    }
+                } label: {
+                    Label(
+                        app.backup.isRunning ? (app.backup.isPaused ? "继续备份" : "暂停备份") : "一键备份",
+                        systemImage: app.backup.isRunning ? (app.backup.isPaused ? "play.circle.fill" : "pause.circle.fill") : "cloud.upload"
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            Toggle("仅 WiFi 上传", isOn: .constant(true))
+                .disabled(true)
+                .accessibilityHint("MVP 固定仅 WiFi，避免消耗蜂窝流量")
+            Text("Focused Backup 自动备份在 Phase 2 开放，当前版本需手动触发；锁屏后不会继续全量上传。")
+                .font(.caption)
+                .foregroundStyle(DSColor.fg2)
+        }
+    }
+
+    @ViewBuilder
+    private var queueSection: some View {
+        if app.assets.isEmpty {
+            StatePlaceholder(
+                symbol: "tray",
+                title: "暂无备份任务",
+                message: "回到照片页点击一键备份，原件与实况配对会一起传输。"
+            )
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("任务队列").font(.headline).foregroundStyle(DSColor.fg)
+                ForEach(app.assets.prefix(100)) { asset in
+                    HStack(spacing: 12) {
+                        Image(systemName: "photo")
+                            .font(.system(size: 20))
+                            .foregroundStyle(DSColor.fg2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(asset.localIdentifier ?? "照片")
+                                .font(.caption)
+                                .lineLimit(1)
+                                .foregroundStyle(DSColor.fg)
+                            Text(asset.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? "未知时间")
+                                .font(.caption2)
+                                .foregroundStyle(DSColor.meta)
+                        }
+                        Spacer()
+                        StatusBadge(state: app.state(for: asset))
+                    }
+                    .padding(.vertical, 8)
+                    Divider().foregroundStyle(DSColor.borderSoft)
+                }
+            }
+        }
+    }
+
+    private var reportSheet: some View {
+        NavigationStack {
+            List {
+                Section("汇总") {
+                    LabeledContent("总数", value: "\(app.stats?.assetCount ?? 0)")
+                    LabeledContent("实况数", value: "\(app.stats?.livePhotoCount ?? 0)")
+                    LabeledContent("通过数", value: "\(app.stats?.readyCount ?? 0)")
+                    LabeledContent("失败项", value: "\(app.stats?.failedCount ?? 0)")
+                }
+                Section("失败清单") {
+                    if let items = app.stats?.failedItems, !items.isEmpty {
+                        ForEach(items, id: \.assetId) { item in
+                            VStack(alignment: .leading) {
+                                Text(item.assetId).font(.caption)
+                                Text(item.reason).font(.caption2).foregroundStyle(DSColor.danger)
+                            }
+                        }
+                    } else {
+                        Text("无失败项").foregroundStyle(DSColor.fg2)
+                    }
+                }
+            }
+            .navigationTitle("校验报告")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showReport = false }
+                }
+            }
+        }
+    }
+
+    private func formattedSize(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: bytes)
+    }
+}

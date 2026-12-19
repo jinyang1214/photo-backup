@@ -1,0 +1,123 @@
+import Foundation
+import Photos
+import Combine
+
+/// 跨 Tab 共享的应用状态：配对、权限、资产清单、统计、备份编排。
+@MainActor
+final class AppState: ObservableObject {
+    @Published private(set) var assets: [Asset] = []
+    @Published private(set) var stats: StatsData?
+    @Published private(set) var failedAssetIDs: Set<String> = []
+    @Published private(set) var hasMore = false
+    @Published private(set) var isLoading = false
+    @Published private(set) var errorMessage: String?
+    @Published private(set) var nextCursor = ""
+    /// 本地相册中 mediaType == .video 的 localIdentifier 集合。
+    /// 视频分类与格子徽章用本机 PHAsset 元数据判定，服务端契约与底层逻辑零改动（ADR-012）。
+    @Published private(set) var videoLocalIdentifiers: Set<String> = []
+
+    let auth: AuthService
+    let photos: PhotosService
+    let sync: IncrementalSyncService
+    let backup: BackupCoordinator
+
+    private let network: NetworkService
+    private var cancellables = Set<AnyCancellable>()
+
+    init(
+        auth: AuthService = AuthService(),
+        photos: PhotosService = PhotosService(),
+        sync: IncrementalSyncService = IncrementalSyncService(),
+        network: NetworkService = .shared
+    ) {
+        self.auth = auth
+        self.photos = photos
+        self.sync = sync
+        self.network = network
+        self.backup = BackupCoordinator(auth: auth, photos: photos)
+
+        NotificationCenter.default.publisher(for: NetworkService.unauthorizedNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.auth.handleUnauthorized() }
+            .store(in: &cancellables)
+    }
+
+    var baseURL: String { auth.baseURL }
+
+    func bootstrap() async {
+        photos.refreshAuthorization()
+        refreshMediaTypes()
+        await loadAssets(reset: true)
+        await loadStats()
+    }
+
+    /// 一次枚举本机 PHAsset 元数据，缓存视频身份，供分类/徽章判定（不做解码、不上传）。
+    func refreshMediaTypes() {
+        let all = photos.fetchAllAssets()
+        videoLocalIdentifiers = Set(all.filter { $0.mediaType == .video }.map(\.localIdentifier))
+    }
+
+    func isVideo(_ asset: Asset) -> Bool {
+        guard let id = asset.localIdentifier else { return false }
+        return videoLocalIdentifiers.contains(id)
+    }
+
+    func loadAssets(reset: Bool) async {
+        guard auth.isPaired, !auth.baseURL.isEmpty else { return }
+        isLoading = true
+        errorMessage = nil
+        let cursor = reset ? nil : (nextCursor.isEmpty ? nil : nextCursor)
+        var query: [URLQueryItem]? = nil
+        if let cursor { query = [URLQueryItem(name: "since", value: cursor)] }
+
+        do {
+            let list: AssetListData = try await network.request(
+                baseURL: auth.baseURL, path: "/assets", query: query
+            )
+            if reset {
+                assets = list.assets
+            } else {
+                // 按 id 去重合并，避免分页游标重叠导致重复格子。
+                var seen = Set(assets.map(\.id))
+                assets += list.assets.filter { seen.insert($0.id).inserted }
+            }
+            nextCursor = list.nextCursor
+            hasMore = !list.nextCursor.isEmpty
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    func loadStats() async {
+        guard auth.isPaired else { return }
+        do {
+            let value: StatsData = try await network.request(baseURL: auth.baseURL, path: "/stats")
+            stats = value
+            failedAssetIDs = Set(value.failedItems.map(\.assetId))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func state(for asset: Asset) -> BackupState {
+        BackupState.derive(
+            asset: asset,
+            resources: nil, // 网格不逐格拉资源，避免 N+1；资源级详情见 DetailViewModel
+            hasUploadSession: backup.partialAssets.contains(asset.id),
+            serverReportsFailure: failedAssetIDs.contains(asset.id)
+        )
+    }
+
+    func startBackup() {
+        let all = photos.fetchAllAssets()
+        // 顺带刷新视频身份，避免两次全库枚举。
+        videoLocalIdentifiers = Set(all.filter { $0.mediaType == .video }.map(\.localIdentifier))
+        backup.start(assets: all)
+    }
+
+    func refreshAfterBackup() async {
+        await loadAssets(reset: true)
+        await loadStats()
+    }
+}

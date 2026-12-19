@@ -1,0 +1,133 @@
+# 云编译 iOS 客户端：产出未签名 IPA 供签名安装。
+# 依据：deploy/CLOUD-BUILD-GUIDE.md（电脑侧）、deploy/NO-PC-INSTALL.md（iOS 27 免电脑侧）
+# 说明：iOS App 的编译必须依赖 Xcode 与 iPhoneOS SDK，仅 macOS 提供。
+# GitHub Actions 的 macOS runner 是真实 Apple 硬件，可合法用于编译。
+# 本工作流只做编译与单元测试，不做签名：签名在用户设备上用自己的 Apple ID 完成
+# （电脑侧用爱思助手；iOS 27 免电脑侧用 a-Shell + siboot 本机自配对）。
+
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: "是否同时执行 Xcode 单元测试"
+        required: false
+        default: "true"
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ipa.yml"
+
+permissions:
+  contents: write # 发布 IPA 为 GitHub Release，供手机 Safari 直接下载
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 显示 Xcode 与 SDK
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcodebuild -list -project ios/PhotoBackup.xcodeproj
+
+      - name: 执行 Xcode 单元测试（模拟器）
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_tests == 'true' }}
+        run: |
+          NAME=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          names = [x["name"] for rt, devs in d.items()
+                   if "iOS" in rt for x in devs
+                   if x.get("isAvailable") and "iPhone" in x["name"]]
+          print(sorted(set(names))[-1] if names else "iPhone 15")
+          ')
+          echo "使用模拟器: $NAME"
+          xcodebuild test \
+            -project ios/PhotoBackup.xcodeproj \
+            -scheme BaBe \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,name=$NAME" \
+            -derivedDataPath build/DerivedData \
+            -resultBundlePath build/TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: 归档未签名 Release 构建
+        run: |
+          xcodebuild clean archive \
+            -project ios/PhotoBackup.xcodeproj \
+            -scheme BaBe \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath build/BaBe.xcarchive \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_ENTITLEMENTS=""
+          echo "归档产物:"
+          ls -la build/BaBe.xcarchive/Products/Applications/
+
+      - name: 打包未签名 IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/BaBe.xcarchive/Products/Applications/BaBe.app build/ipa/Payload/
+          cd build/ipa
+          zip -qry BaBe-unsigned.ipa Payload
+          cd ../..
+          echo "IPA 信息:"
+          ls -lh build/ipa/BaBe-unsigned.ipa
+          shasum -a 256 build/ipa/BaBe-unsigned.ipa
+
+      - name: 上传 IPA 制品
+        uses: actions/upload-artifact@v4
+        with:
+          name: BaBe-unsigned-ipa
+          path: build/ipa/BaBe-unsigned.ipa
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: 发布 IPA 为 Release（供手机 Safari 免电脑下载）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="ipa-latest"
+          IPA="build/ipa/BaBe-unsigned.ipa"
+          SHA=$(shasum -a 256 "$IPA" | awk '{print $1}')
+          SIZE=$(du -h "$IPA" | awk '{print $1}')
+          NOTES=$(mktemp)
+          cat > "$NOTES" <<EOF
+          ## 相册备份 · 未签名 IPA
+
+          - SHA-256: \`$SHA\`
+          - 大小: $SIZE
+          - Bundle ID: \`com.personal.photobackup\`（显示名「相册备份」）
+          - 用途：由你自己的 Apple ID 签名安装。**iOS 27+ 免电脑路径见 deploy/NO-PC-INSTALL.md**，用手机 Safari 登 GitHub 下载本文件到「文件」App，再在 a-Shell 里跑 siboot 选它。
+          - 电脑侧路径见 deploy/CLOUD-BUILD-GUIDE.md（爱思助手签名）。
+          - 本 IPA 未签名、不含 NAS 地址/配对码/token；这些在 App 首次启动时填写。
+          - 每次云编译会覆盖同一个 tag 下的资产，便于手机拿最新版。
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber
+            gh release edit "$TAG" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" "$IPA" --title "BaBe unsigned IPA (latest)" --notes-file "$NOTES"
+          fi
+          echo "Release: ${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG"
+
+      - name: 上传测试结果（若执行）
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.run_tests == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: BaBe-test-results
+          path: build/TestResults.xcresult
+          retention-days: 14
+          if-no-files-found: warn
