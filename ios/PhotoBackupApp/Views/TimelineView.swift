@@ -152,8 +152,17 @@ struct TimelineView: View {
         }
     }
 
+    /// 月份卡片边长：页面左右各 12 内边距、两列间距 12，对半分 → 严格 1:1。
+    /// 不用 aspectRatio 约束（在 LazyVGrid 里高度提案为空时会被封面图自身比例撑开）。
+    @MainActor
+    private var cardSide: CGFloat {
+        let usable = UIScreen.main.bounds.width - 12 * 2 - 12
+        return max(80, floor(usable / 2))
+    }
+
     private func timeContent(_ sections: [PhotoYearSection]) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let side = cardSide
+        return VStack(alignment: .leading, spacing: 16) {
             ForEach(sections) { section in
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .firstTextBaseline) {
@@ -166,14 +175,18 @@ struct TimelineView: View {
                         }
                     }
                     LazyVGrid(
-                        columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())],
+                        columns: [
+                            GridItem(.fixed(side), spacing: 12, alignment: .top),
+                            GridItem(.fixed(side), spacing: 12, alignment: .top)
+                        ],
                         spacing: 12
                     ) {
                         ForEach(section.months) { month in
                             NavigationLink(value: month) {
-                                MonthCard(month: month)
+                                MonthCard(month: month, side: side)
                             }
                             .buttonStyle(.plain)
+                            .frame(width: side, height: side)
                             .accessibilityLabel("\(month.monthName)，\(month.count) 张")
                         }
                     }
@@ -229,13 +242,17 @@ struct TimelineView: View {
     }
 
     private var gridSkeleton: some View {
-        LazyVGrid(
-            columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())],
+        let side = cardSide
+        return LazyVGrid(
+            columns: [
+                GridItem(.fixed(side), spacing: 12, alignment: .top),
+                GridItem(.fixed(side), spacing: 12, alignment: .top)
+            ],
             spacing: 12
         ) {
             ForEach(0..<4, id: \.self) { _ in
                 DSColor.placeholder
-                    .aspectRatio(1, contentMode: .fit)
+                    .frame(width: side, height: side)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
             }
         }
@@ -394,50 +411,51 @@ struct LocalAlbum: Identifiable, Hashable {
 
 // MARK: - 月份卡片
 
-/// 参考案例（一刻相册）标准样式：居中裁切的 1:1 正方形封面 + 左下角张数 + 月份名。
+/// 参考案例（一刻相册）标准样式：固定边长的 1:1 正方形卡片，封面居中填充裁切，左下角张数 + 月份名。
+/// 尺寸完全由 side 写死，不受封面图横竖比例影响（横图、竖图、方图都渲染为同样大小的正方形）。
 struct MonthCard: View {
     let month: PhotoMonthGroup
+    let side: CGFloat
     @State private var cover: UIImage?
 
     var body: some View {
-        DSColor.placeholder
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                if let cover {
-                    // 封面在正方形内居中填充并裁切，不再偏下/偏左。
-                    Image(uiImage: cover)
-                        .resizable()
-                        .scaledToFill()
-                }
+        ZStack(alignment: .bottomLeading) {
+            DSColor.placeholder
+            if let cover {
+                Image(uiImage: cover)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: side, height: side)
+                    .clipped()
             }
-            .clipped()
-            .overlay {
-                LinearGradient(
-                    colors: [Color.black.opacity(0), Color.black.opacity(0.55)],
-                    startPoint: .center,
-                    endPoint: .bottom
-                )
+            LinearGradient(
+                colors: [Color.black.opacity(0), Color.black.opacity(0.55)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+            .frame(width: side, height: side)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(month.count)")
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                Text(month.monthName)
+                    .font(.subheadline.weight(.medium))
             }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(month.count)")
-                        .font(.system(size: 30, weight: .bold, design: .rounded))
-                    Text(month.monthName)
-                        .font(.subheadline.weight(.medium))
-                }
-                .foregroundStyle(.white)
-                .padding(12)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .task(id: month.id) { await loadCover() }
+            .foregroundStyle(.white)
+            .padding(12)
+        }
+        .frame(width: side, height: side)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .task(id: month.id) { await loadCover() }
     }
 
     @MainActor
     private func loadCover() async {
         guard cover == nil, let identifier = month.coverIdentifier else { return }
+        // 目标尺寸取方形（1200px，足够 @3x 屏幕），且请求模式 aspectFill → 系统按居中裁切返回正方形缩略图。
         cover = await ThumbnailLoader.load(
             localIdentifier: identifier,
-            target: CGSize(width: 600, height: 600)
+            target: CGSize(width: 1200, height: 1200)
         )
     }
 }
