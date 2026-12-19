@@ -8,7 +8,7 @@ enum DSColor {
     static let surfaceWarm = Color(uiColor: .tertiarySystemBackground)
     static let fg = Color.primary
     static let fg2 = Color.secondary
-    static let meta = Color.tertiary
+    static let meta = Color(uiColor: .tertiaryLabel)
     static let border = Color(uiColor: .separator)
     static let borderSoft = Color(uiColor: .opaqueSeparator).opacity(0.35)
     static let accent = Color.accentColor
