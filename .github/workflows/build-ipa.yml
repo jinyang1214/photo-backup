@@ -36,10 +36,6 @@ jobs:
         run: |
           xcodebuild -version
           xcodebuild -showsdks
-          echo "=== plutil lint pbxproj ==="
-          plutil -lint ios/PhotoBackup.xcodeproj/project.pbxproj || true
-          echo "=== plutil convert to xml ==="
-          plutil -convert xml1 -o /tmp/proj.xml ios/PhotoBackup.xcodeproj/project.pbxproj && echo "CONVERT-OK" || echo "CONVERT-FAIL"
 
       - name: 执行 Xcode 单元测试（模拟器）
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_tests == 'true' }}
