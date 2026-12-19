@@ -24,17 +24,22 @@ final class AppState: ObservableObject {
     private let network: NetworkService
     private var cancellables = Set<AnyCancellable>()
 
+    /// 依赖的 Service 均为 @MainActor，其构造必须在 MainActor 隔离上下文进行。
+    /// 默认参数会在调用点（非隔离）求值，故改为可选并在 init 体内构造（Swift 6 并发检查）。
     init(
-        auth: AuthService = AuthService(),
-        photos: PhotosService = PhotosService(),
-        sync: IncrementalSyncService = IncrementalSyncService(),
+        auth: AuthService? = nil,
+        photos: PhotosService? = nil,
+        sync: IncrementalSyncService? = nil,
         network: NetworkService = .shared
     ) {
-        self.auth = auth
-        self.photos = photos
-        self.sync = sync
+        let resolvedAuth = auth ?? AuthService()
+        let resolvedPhotos = photos ?? PhotosService()
+        let resolvedSync = sync ?? IncrementalSyncService()
+        self.auth = resolvedAuth
+        self.photos = resolvedPhotos
+        self.sync = resolvedSync
         self.network = network
-        self.backup = BackupCoordinator(auth: auth, photos: photos)
+        self.backup = BackupCoordinator(auth: resolvedAuth, photos: resolvedPhotos)
 
         NotificationCenter.default.publisher(for: NetworkService.unauthorizedNotification)
             .receive(on: DispatchQueue.main)
