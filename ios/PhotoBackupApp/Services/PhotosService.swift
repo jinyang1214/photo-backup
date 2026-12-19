@@ -66,7 +66,7 @@ final class PhotosService: ObservableObject {
     func metadata(for asset: PHAsset) -> AssetMetadata {
         AssetMetadata(
             localIdentifier: asset.localIdentifier,
-            isLive: asset.mediaSubtype.contains(.photoLive),
+            isLive: asset.mediaSubtypes.contains(.photoLive),
             creationDate: asset.creationDate,
             location: asset.location,
             favorite: asset.isFavorite,
