@@ -76,7 +76,7 @@ struct SettingsView: View {
 
     private var aboutSection: some View {
         Section("关于") {
-            LabeledContent("版本", value: "1.0.0")
+            LabeledContent("版本", value: Self.buildVersion)
             NavigationLink {
                 SideloadGuideView()
             } label: {
@@ -84,6 +84,13 @@ struct SettingsView: View {
                     .frame(minHeight: 44)
             }
         }
+    }
+
+    /// 读取 Info.plist 的短版本 + 构建号，用于确认手机装的是否为最新构建。
+    private static var buildVersion: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(short)（\(build)）"
     }
 }
 
