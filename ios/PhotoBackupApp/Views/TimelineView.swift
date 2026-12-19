@@ -1,32 +1,37 @@
 import SwiftUI
+import UIKit
 
-/// P1 照片时间线：日期分组网格 + 常驻状态条 + 七态角标 + Live 徽章。
+/// P1 首页：本机 / 云空间 双空间。
+/// 按时间 = 年度分组 → 月份卡片（封面 + 张数 + 月份）→ 月内网格 → P4 详情；
+/// 按相册 = 全部/实况/视频/最近添加 分类相簿 → 相簿详情 → P4 详情。
 struct TimelineView: View {
+    enum Space: String, CaseIterable {
+        case local, cloud
+
+        var title: String { self == .local ? "本机" : "云空间" }
+    }
+
+    enum LayoutMode: String, CaseIterable {
+        case time, album
+
+        var title: String { self == .time ? "按时间" : "按相册" }
+    }
+
     @ObservedObject var app: AppState
-    @ScaledMetric(relativeTo: .body) private var minTile: CGFloat = 96
-
-    private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: minTile), spacing: 8)]
-    }
-
-    private var grouped: [(date: Date, assets: [Asset])] {
-        let calendar = Calendar.current
-        let groups = Dictionary(grouping: app.assets) { asset in
-            calendar.startOfDay(for: asset.creationDate ?? .distantPast)
-        }
-        return groups.sorted { $0.key > $1.key }.map { (date: $0.key, assets: $0.value) }
-    }
+    @State private var space: Space = .local
+    @State private var layoutMode: LayoutMode = .time
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
                     if app.photos.needsFullAccess {
                         LimitedAccessBanner { app.photos.openSystemSettings() }
                     }
                     BackupStatusBar(stats: app.stats, errorMessage: app.errorMessage) {
                         NotificationCenter.default.post(name: .openBackupQueue, object: nil)
                     }
+                    spaceTabs
                     content
                 }
                 .padding(.horizontal, 12)
@@ -47,66 +52,630 @@ struct TimelineView: View {
                     .accessibilityLabel("一键备份所有照片")
                 }
             }
-            .refreshable { await app.loadAssets(reset: true) }
+            .refreshable {
+                app.refreshMediaTypes()
+                await app.loadAssets(reset: true)
+            }
             .task { await app.bootstrap() }
+            .navigationDestination(for: PhotoMonthGroup.self) { month in
+                MonthDetailView(app: app, month: month)
+            }
+            .navigationDestination(for: AlbumCategory.self) { album in
+                AlbumDetailView(app: app, album: album)
+            }
+            .navigationDestination(for: LocalAlbum.self) { album in
+                LocalAlbumDetailView(app: app, album: album)
+            }
         }
     }
+
+    // MARK: - 顶部：本机 / 云空间
+
+    private var spaceTabs: some View {
+        HStack(spacing: 28) {
+            ForEach(Space.allCases, id: \.self) { item in
+                Button {
+                    space = item
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.title)
+                            .font(.system(size: 22, weight: space == item ? .bold : .regular))
+                            .foregroundStyle(space == item ? DSColor.fg : DSColor.meta)
+                        Capsule()
+                            .fill(space == item ? DSColor.accent : Color.clear)
+                            .frame(width: 24, height: 3)
+                    }
+                    .frame(minHeight: 44, alignment: .bottom)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(space == item ? .isSelected : [])
+            }
+            Spacer()
+        }
+    }
+
+    private var layoutToggle: some View {
+        HStack(spacing: 8) {
+            toggleButton(.time)
+            Text("|")
+                .font(.subheadline)
+                .foregroundStyle(DSColor.meta.opacity(0.5))
+            toggleButton(.album)
+        }
+    }
+
+    private func toggleButton(_ mode: LayoutMode) -> some View {
+        Button {
+            layoutMode = mode
+        } label: {
+            Text(mode.title)
+                .font(.subheadline.weight(layoutMode == mode ? .semibold : .regular))
+                .foregroundStyle(layoutMode == mode ? DSColor.fg : DSColor.meta)
+                .frame(minHeight: 32)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(layoutMode == mode ? .isSelected : [])
+    }
+
+    // MARK: - 内容
 
     @ViewBuilder
     private var content: some View {
-        if app.isLoading && app.assets.isEmpty {
-            gridSkeleton
-        } else if app.assets.isEmpty {
-            StatePlaceholder(
-                symbol: "photo.stack",
-                title: "还没有照片可备份",
-                message: "连接 NAS 后点击一键备份，照片会与实况配对一起原样保存。",
-                actionTitle: "一键备份"
-            ) { app.startBackup() }
-        } else {
-            ForEach(grouped, id: \.date) { group in
-                Section {
-                    LazyVGrid(columns: columns, spacing: 8) {
-                        ForEach(group.assets) { asset in
-                            PhotoTile(asset: asset, state: app.state(for: asset), isVideo: app.isVideo(asset)) {
-                                // 点按进入 P4 详情，由 ContentView 的 selection 驱动
-                                NotificationCenter.default.post(
-                                    name: .openAssetDetail, object: asset.id
-                                )
-                            }
-                        }
-                    }
-                } header: {
-                    HStack {
-                        Text(group.date.formatted(.dateTime.year().month().day()))
-                            .font(.title2)
-                            .foregroundStyle(DSColor.fg)
-                        Text("\(group.assets.count) 张")
-                            .font(.caption)
-                            .foregroundStyle(DSColor.meta)
-                        Spacer()
-                    }
-                    .padding(.top, 8)
-                }
+        switch space {
+        case .cloud:
+            if app.isLoading && app.assets.isEmpty {
+                gridSkeleton
+            } else if app.assets.isEmpty {
+                StatePlaceholder(
+                    symbol: "photo.stack",
+                    title: "云空间还没有照片",
+                    message: "点击一键备份，照片会与实况配对一起原样保存到 NAS。",
+                    actionTitle: "一键备份"
+                ) { app.startBackup() }
+            } else if layoutMode == .time {
+                timeContent(cloudSections)
+            } else {
+                cloudAlbumContent
             }
-
-            if app.hasMore {
-                Button("加载更多") {
-                    Task { await app.loadAssets(reset: false) }
-                }
-                .frame(minHeight: 44)
+        case .local:
+            if app.localPhotos.isEmpty {
+                StatePlaceholder(
+                    symbol: "photo.on.rectangle",
+                    title: "本机还没有照片",
+                    message: "系统相册中没有可显示的照片或视频，或尚未授予相册访问权限。"
+                )
+            } else if layoutMode == .time {
+                timeContent(localSections)
+            } else {
+                localAlbumContent
             }
         }
     }
 
-    private var gridSkeleton: some View {
-        LazyVGrid(columns: columns, spacing: 8) {
-            ForEach(0..<12, id: \.self) { _ in
-                DSColor.placeholder
-                    .aspectRatio(1, contentMode: .fill)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+    private func timeContent(_ sections: [PhotoYearSection]) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(sections) { section in
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(section.title)
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(DSColor.fg)
+                        Spacer()
+                        if section.id == sections.first?.id {
+                            layoutToggle
+                        }
+                    }
+                    LazyVGrid(
+                        columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())],
+                        spacing: 12
+                    ) {
+                        ForEach(section.months) { month in
+                            NavigationLink(value: month) {
+                                MonthCard(month: month)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(month.monthName)，\(month.count) 张")
+                        }
+                    }
+                }
             }
         }
+    }
+
+    private var cloudAlbumContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack { Spacer(); layoutToggle }
+            ForEach(cloudAlbums) { album in
+                NavigationLink(value: album) {
+                    albumRow(title: album.title, count: album.count, coverIdentifiers: album.coverIdentifiers)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(album.title)，\(album.count) 张")
+            }
+        }
+    }
+
+    private var localAlbumContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack { Spacer(); layoutToggle }
+            ForEach(localAlbums) { album in
+                NavigationLink(value: album) {
+                    albumRow(title: album.title, count: album.count, coverIdentifiers: album.coverIdentifiers)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(album.title)，\(album.count) 张")
+            }
+        }
+    }
+
+    private func albumRow(title: String, count: Int, coverIdentifiers: [String]) -> some View {
+        HStack(spacing: 12) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(44), spacing: 2), count: 3), spacing: 2) {
+                ForEach(coverIdentifiers.prefix(9), id: \.self) { identifier in
+                    AlbumCoverTile(localIdentifier: identifier, size: 44)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline).foregroundStyle(DSColor.fg)
+                Text(count > 9999 ? "1.2万+" : "\(count) 张")
+                    .font(.caption).foregroundStyle(DSColor.meta)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").foregroundStyle(DSColor.fg2)
+        }
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
+    private var gridSkeleton: some View {
+        LazyVGrid(
+            columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())],
+            spacing: 12
+        ) {
+            ForEach(0..<4, id: \.self) { _ in
+                DSColor.placeholder
+                    .aspectRatio(0.8, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+            }
+        }
+    }
+
+    // MARK: - 分组数据
+
+    @MainActor
+    private var cloudSections: [PhotoYearSection] {
+        PhotoYearSection.sections(from: cloudMonths)
+    }
+
+    @MainActor
+    private var localSections: [PhotoYearSection] {
+        PhotoYearSection.sections(from: localMonths)
+    }
+
+    @MainActor
+    private var cloudMonths: [PhotoMonthGroup] {
+        let calendar = Calendar.current
+        var buckets: [Int: [Asset]] = [:]
+        for asset in app.assets {
+            buckets[PhotoMonthGroup.monthKey(asset.creationDate, calendar: calendar), default: []].append(asset)
+        }
+        return buckets.map { key, list in
+            let newest = list.max { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
+            return PhotoMonthGroup(
+                year: key / 100, month: key % 100, isLocal: false,
+                count: list.count, coverIdentifier: newest?.localIdentifier
+            )
+        }
+    }
+
+    @MainActor
+    private var localMonths: [PhotoMonthGroup] {
+        let calendar = Calendar.current
+        var buckets: [Int: [LocalPhoto]] = [:]
+        for photo in app.localPhotos {
+            buckets[PhotoMonthGroup.monthKey(photo.creationDate, calendar: calendar), default: []].append(photo)
+        }
+        return buckets.map { key, list in
+            let newest = list.max { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
+            return PhotoMonthGroup(
+                year: key / 100, month: key % 100, isLocal: true,
+                count: list.count, coverIdentifier: newest?.id
+            )
+        }
+    }
+
+    @MainActor
+    private var cloudAlbums: [AlbumCategory] {
+        let assets = app.assets
+        let live = assets.filter(\.isLive)
+        let videos = assets.filter { app.isVideo($0) }
+        let recent = Array(assets.prefix(30))
+        func covers(_ list: [Asset]) -> [String] {
+            Array(list.compactMap(\.localIdentifier).prefix(9))
+        }
+        return [
+            AlbumCategory(id: "all", title: "全部照片", symbol: "rectangle.stack",
+                          count: assets.count, coverIdentifiers: covers(assets)),
+            AlbumCategory(id: "live", title: "实况照片", symbol: "livephoto",
+                          count: live.count, coverIdentifiers: covers(live)),
+            AlbumCategory(id: "video", title: "视频", symbol: "video",
+                          count: videos.count, coverIdentifiers: covers(videos)),
+            AlbumCategory(id: "recent", title: "最近添加", symbol: "clock",
+                          count: recent.count, coverIdentifiers: covers(recent))
+        ]
+    }
+
+    @MainActor
+    private var localAlbums: [LocalAlbum] {
+        let photos = app.localPhotos
+        let live = photos.filter(\.isLive)
+        let videos = photos.filter(\.isVideo)
+        let recent = Array(photos.prefix(30))
+        func covers(_ list: [LocalPhoto]) -> [String] {
+            Array(list.prefix(9).map(\.id))
+        }
+        return [
+            LocalAlbum(id: "all", title: "全部照片", symbol: "rectangle.stack",
+                       count: photos.count, coverIdentifiers: covers(photos)),
+            LocalAlbum(id: "live", title: "实况照片", symbol: "livephoto",
+                       count: live.count, coverIdentifiers: covers(live)),
+            LocalAlbum(id: "video", title: "视频", symbol: "video",
+                       count: videos.count, coverIdentifiers: covers(videos)),
+            LocalAlbum(id: "recent", title: "最近添加", symbol: "clock",
+                       count: recent.count, coverIdentifiers: covers(recent))
+        ]
+    }
+}
+
+// MARK: - 月份分组模型
+
+/// 某年某月的照片集合（本机或云空间），首页卡片与月内详情的导航值。
+struct PhotoMonthGroup: Identifiable, Hashable {
+    let year: Int
+    let month: Int
+    let isLocal: Bool
+    let count: Int
+    let coverIdentifier: String?
+
+    var id: String { "\(isLocal ? "local" : "cloud")-\(year)-\(month)" }
+
+    var monthName: String { Self.monthName(month) }
+
+    var detailTitle: String {
+        year == 0 ? "未知日期" : "\(year)年\(month)月"
+    }
+
+    private static let names = [
+        "一月", "二月", "三月", "四月", "五月", "六月",
+        "七月", "八月", "九月", "十月", "十一月", "十二月"
+    ]
+
+    static func monthName(_ month: Int) -> String {
+        guard month >= 1 && month <= 12 else { return "未知日期" }
+        return names[month - 1]
+    }
+
+    /// year*100+month；无日期归入 0。
+    static func monthKey(_ date: Date?, calendar: Calendar = .current) -> Int {
+        guard let date else { return 0 }
+        let comps = calendar.dateComponents([.year, .month], from: date)
+        return (comps.year ?? 0) * 100 + (comps.month ?? 0)
+    }
+}
+
+/// 首页按时间视图的年度分组（2026年 → 该年各月卡片，月份倒序）。
+struct PhotoYearSection: Identifiable {
+    let year: Int
+    let months: [PhotoMonthGroup]
+
+    var id: Int { year }
+    var title: String { year == 0 ? "未知日期" : "\(year)年" }
+
+    static func sections(from months: [PhotoMonthGroup]) -> [PhotoYearSection] {
+        let grouped = Dictionary(grouping: months, by: \.year)
+        return grouped.keys.sorted(by: >).map { year in
+            PhotoYearSection(
+                year: year,
+                months: (grouped[year] ?? []).sorted { $0.month > $1.month }
+            )
+        }
+    }
+}
+
+/// 本机空间的分类相簿（云空间复用 AlbumCategory / AlbumDetailView）。
+struct LocalAlbum: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let symbol: String
+    let count: Int
+    let coverIdentifiers: [String]
+}
+
+// MARK: - 月份卡片
+
+/// 参考相册类应用的标准样式：竖版大封面 + 左下角张数 + 月份名。
+struct MonthCard: View {
+    let month: PhotoMonthGroup
+    @State private var cover: UIImage?
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            DSColor.placeholder
+            if let cover {
+                Image(uiImage: cover)
+                    .resizable()
+                    .scaledToFill()
+            }
+            LinearGradient(
+                colors: [Color.black.opacity(0), Color.black.opacity(0.55)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(month.count)")
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                Text(month.monthName)
+                    .font(.subheadline.weight(.medium))
+            }
+            .foregroundStyle(.white)
+            .padding(12)
+        }
+        .aspectRatio(0.8, contentMode: .fit)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .task(id: month.id) { await loadCover() }
+    }
+
+    @MainActor
+    private func loadCover() async {
+        guard cover == nil, let identifier = month.coverIdentifier else { return }
+        cover = await ThumbnailLoader.load(
+            localIdentifier: identifier,
+            target: CGSize(width: 600, height: 750)
+        )
+    }
+}
+
+// MARK: - 月内详情（云空间走 PhotoTile → P4 详情；本机走 LocalPhotoGridView）
+
+struct MonthDetailView: View {
+    @ObservedObject var app: AppState
+    let month: PhotoMonthGroup
+    @ScaledMetric(relativeTo: .body) private var minTile: CGFloat = 96
+
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: minTile), spacing: 4)]
+    }
+
+    private var key: Int { month.year * 100 + month.month }
+
+    @MainActor
+    private var cloudItems: [Asset] {
+        app.assets.filter { PhotoMonthGroup.monthKey($0.creationDate) == key }
+    }
+
+    @MainActor
+    private var localItems: [LocalPhoto] {
+        app.localPhotos.filter { PhotoMonthGroup.monthKey($0.creationDate) == key }
+    }
+
+    var body: some View {
+        if month.isLocal {
+            if localItems.isEmpty {
+                ScrollView {
+                    StatePlaceholder(
+                        symbol: "photo.on.rectangle",
+                        title: "这个月没有照片",
+                        message: "照片可能已从本机删除。"
+                    )
+                    .padding(.top, 48)
+                }
+                .background(DSColor.background)
+                .navigationTitle(month.detailTitle)
+                .navigationBarTitleDisplayMode(.inline)
+            } else {
+                LocalPhotoGridView(app: app, photos: localItems)
+                    .navigationTitle(month.detailTitle)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+        } else {
+            ScrollView {
+                if cloudItems.isEmpty {
+                    StatePlaceholder(
+                        symbol: "photo.stack",
+                        title: "这个月没有照片",
+                        message: "照片可能尚未备份完成。"
+                    )
+                    .padding(.top, 48)
+                } else {
+                    LazyVGrid(columns: columns, spacing: 4) {
+                        ForEach(cloudItems) { asset in
+                            PhotoTile(asset: asset, state: app.state(for: asset), isVideo: app.isVideo(asset)) {
+                                NotificationCenter.default.post(name: .openAssetDetail, object: asset.id)
+                            }
+                        }
+                    }
+                    .padding(4)
+                }
+            }
+            .background(DSColor.background)
+            .navigationTitle(month.detailTitle)
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+// MARK: - 本机相册详情 / 本机网格 / 本机格子 / 本机大图预览
+
+struct LocalAlbumDetailView: View {
+    @ObservedObject var app: AppState
+    let album: LocalAlbum
+
+    @MainActor
+    private var items: [LocalPhoto] {
+        switch album.id {
+        case "live": return app.localPhotos.filter(\.isLive)
+        case "video": return app.localPhotos.filter(\.isVideo)
+        case "recent": return Array(app.localPhotos.prefix(30))
+        default: return app.localPhotos
+        }
+    }
+
+    var body: some View {
+        Group {
+            if items.isEmpty {
+                ScrollView {
+                    StatePlaceholder(
+                        symbol: album.symbol,
+                        title: "这里还没有照片",
+                        message: "拍照或保存照片后会出现在这里。"
+                    )
+                    .padding(.top, 48)
+                }
+                .background(DSColor.background)
+            } else {
+                LocalPhotoGridView(app: app, photos: items)
+            }
+        }
+        .navigationTitle(album.title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// 本机照片网格：已备份的走 P4 详情（云空间资产），仅本机的弹大图预览。
+struct LocalPhotoGridView: View {
+    @ObservedObject var app: AppState
+    let photos: [LocalPhoto]
+    @ScaledMetric(relativeTo: .body) private var minTile: CGFloat = 96
+    @State private var previewPhoto: LocalPhoto?
+
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: minTile), spacing: 4)]
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: columns, spacing: 4) {
+                ForEach(photos) { photo in
+                    LocalPhotoTile(photo: photo) { open(photo) }
+                }
+            }
+            .padding(4)
+        }
+        .background(DSColor.background)
+        .sheet(item: $previewPhoto) { photo in
+            LocalPreviewSheet(photo: photo)
+        }
+    }
+
+    @MainActor
+    private func open(_ photo: LocalPhoto) {
+        if let asset = app.assets.first(where: { $0.localIdentifier == photo.id }) {
+            NotificationCenter.default.post(name: .openAssetDetail, object: asset.id)
+        } else {
+            previewPhoto = photo
+        }
+    }
+}
+
+/// 本机照片格子：仅显示缩略图（ThumbnailLoader），与上传/还原链路无关。
+struct LocalPhotoTile: View {
+    let photo: LocalPhoto
+    let onTap: () -> Void
+    @State private var thumbnail: UIImage?
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack(alignment: .topLeading) {
+                Group {
+                    if let thumbnail {
+                        Image(uiImage: thumbnail)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        DSColor.placeholder
+                            .overlay(
+                                Image(systemName: "photo")
+                                    .font(.title3)
+                                    .foregroundStyle(DSColor.fg2)
+                            )
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+
+                if photo.isLive {
+                    badge("livephoto")
+                } else if photo.isVideo {
+                    badge("video.fill")
+                }
+            }
+            .aspectRatio(1, contentMode: .fill)
+            .clipped()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(minWidth: 44, minHeight: 44)
+        .task(id: photo.id) { await load() }
+        .accessibilityLabel(photo.isVideo ? "视频" : (photo.isLive ? "实况照片" : "照片"))
+    }
+
+    private func badge(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white)
+            .shadow(radius: 1)
+            .padding(4)
+    }
+
+    @MainActor
+    private func load() async {
+        guard thumbnail == nil else { return }
+        thumbnail = await ThumbnailLoader.load(
+            localIdentifier: photo.id,
+            target: CGSize(width: 240, height: 240)
+        )
+    }
+}
+
+/// 仅本机（尚未备份到云空间）照片的大图预览，只读显示。
+struct LocalPreviewSheet: View {
+    let photo: LocalPhoto
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    ProgressView().tint(.white)
+                }
+            }
+            .navigationTitle(photo.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? "本机照片")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .task { await load() }
+        }
+    }
+
+    @MainActor
+    private func load() async {
+        guard image == nil else { return }
+        image = await ThumbnailLoader.load(
+            localIdentifier: photo.id,
+            target: CGSize(width: 1600, height: 1600),
+            contentMode: .aspectFit
+        )
     }
 }
 

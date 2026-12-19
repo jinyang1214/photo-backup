@@ -87,7 +87,11 @@ struct PhotoTile: View {
 /// 本机相册缩略图加载器（照片格子与相簿封面共用）。
 /// 仅用于界面显示，绝不作为上传/还原数据源（红线：原始字节只走 PHAssetResourceManager）。
 enum ThumbnailLoader {
-    static func load(localIdentifier: String, target: CGSize) async -> UIImage? {
+    static func load(
+        localIdentifier: String,
+        target: CGSize,
+        contentMode: PHImageContentMode = .aspectFill
+    ) async -> UIImage? {
         guard let phAsset = PHAsset.fetchAssets(
             withLocalIdentifiers: [localIdentifier], options: nil
         ).firstObject else { return nil }
@@ -98,7 +102,7 @@ enum ThumbnailLoader {
         let once = ResumeOnce()
         return await withCheckedContinuation { (c: CheckedContinuation<UIImage?, Never>) in
             PHImageManager.default().requestImage(
-                for: phAsset, targetSize: target, contentMode: .aspectFill, options: options
+                for: phAsset, targetSize: target, contentMode: contentMode, options: options
             ) { image, _ in
                 // Photos 可能回调多次（先低清后高清）；checked continuation 二次 resume 会闪退，只认第一次。
                 guard once.claim() else { return }

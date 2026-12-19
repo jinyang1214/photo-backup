@@ -102,7 +102,8 @@ struct AlbumsView: View {
 }
 
 /// 相簿封面小格：与 PhotoTile 同一缩略图加载器（只显示，不参与上传/还原）。
-private struct AlbumCoverTile: View {
+/// 首页「按相册」也复用此格。
+struct AlbumCoverTile: View {
     let localIdentifier: String
     let size: CGFloat
     @State private var thumbnail: UIImage?

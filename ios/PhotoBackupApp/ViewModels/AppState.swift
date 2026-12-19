@@ -2,10 +2,21 @@ import Foundation
 import Photos
 import Combine
 
+/// 本机相册照片的轻量视图模型：仅由 PHAsset 元数据构造，供首页「本机」空间分组展示。
+/// 不含任何图像字节，不上传；缩略图仍由 ThumbnailLoader 按 localIdentifier 取。
+struct LocalPhoto: Identifiable, Hashable {
+    let id: String
+    let creationDate: Date?
+    let isLive: Bool
+    let isVideo: Bool
+}
+
 /// 跨 Tab 共享的应用状态：配对、权限、资产清单、统计、备份编排。
 @MainActor
 final class AppState: ObservableObject {
     @Published private(set) var assets: [Asset] = []
+    /// 本机相册全量照片/视频（首页「本机」空间用），按 creationDate 倒序。
+    @Published private(set) var localPhotos: [LocalPhoto] = []
     @Published private(set) var stats: StatsData?
     @Published private(set) var failedAssetIDs: Set<String> = []
     @Published private(set) var hasMore = false
@@ -56,10 +67,18 @@ final class AppState: ObservableObject {
         await loadStats()
     }
 
-    /// 一次枚举本机 PHAsset 元数据，缓存视频身份，供分类/徽章判定（不做解码、不上传）。
+    /// 一次枚举本机 PHAsset 元数据，缓存视频身份与本机快照，供分类/徽章/首页「本机」展示（不做解码、不上传）。
     func refreshMediaTypes() {
         let all = photos.fetchAllAssets()
         videoLocalIdentifiers = Set(all.filter { $0.mediaType == .video }.map(\.localIdentifier))
+        localPhotos = all.map {
+            LocalPhoto(
+                id: $0.localIdentifier,
+                creationDate: $0.creationDate,
+                isLive: $0.mediaSubtypes.contains(.photoLive),
+                isVideo: $0.mediaType == .video
+            )
+        }
     }
 
     func isVideo(_ asset: Asset) -> Bool {
@@ -116,8 +135,16 @@ final class AppState: ObservableObject {
 
     func startBackup() {
         let all = photos.fetchAllAssets()
-        // 顺带刷新视频身份，避免两次全库枚举。
+        // 顺带刷新视频身份与本机快照，避免两次全库枚举。
         videoLocalIdentifiers = Set(all.filter { $0.mediaType == .video }.map(\.localIdentifier))
+        localPhotos = all.map {
+            LocalPhoto(
+                id: $0.localIdentifier,
+                creationDate: $0.creationDate,
+                isLive: $0.mediaSubtypes.contains(.photoLive),
+                isVideo: $0.mediaType == .video
+            )
+        }
         backup.start(assets: all)
     }
 
