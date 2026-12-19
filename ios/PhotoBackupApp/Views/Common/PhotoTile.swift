@@ -77,15 +77,37 @@ struct PhotoTile: View {
         guard let id = asset.localIdentifier else { return }
         guard let phAsset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else { return }
         let target = CGSize(width: 240, height: 240)
-        _ = await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = true // 仅显示：iCloud 未本地化的照片取缩略图
+        let once = ResumeOnce()
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             PHImageManager.default().requestImage(
-                for: phAsset, targetSize: target, contentMode: .aspectFill, options: nil
+                for: phAsset, targetSize: target, contentMode: .aspectFill, options: options
             ) { image, _ in
-                if let image {
-                    DispatchQueue.main.async { thumbnail = image }
+                // Photos 可能回调多次（先低清后高清）；checked continuation 二次 resume 会闪退，只认第一次。
+                guard once.claim() else { return }
+                DispatchQueue.main.async {
+                    if let image { thumbnail = image }
+                    c.resume()
                 }
-                c.resume()
             }
         }
+    }
+}
+
+/// 线程安全的一次性闸门：Photos 结果回调可能多次触发，
+/// 而 checked continuation 只允许 resume 一次（二次即 fatalError 闪退）。
+final class ResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if claimed { return false }
+        claimed = true
+        return true
     }
 }

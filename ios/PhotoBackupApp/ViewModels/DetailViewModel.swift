@@ -72,11 +72,17 @@ final class DetailViewModel: ObservableObject {
         guard let localID = asset.localIdentifier,
               let phAsset = PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil).firstObject
         else { return }
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = true
+        let once = ResumeOnce()
         let result = await withCheckedContinuation { (c: CheckedContinuation<PHLivePhoto?, Never>) in
             PHImageManager.default().requestLivePhoto(
                 for: phAsset, targetSize: CGSize(width: 800, height: 800),
-                contentMode: .aspectFit, options: nil
+                contentMode: .aspectFit, options: options
             ) { photo, _ in
+                // 结果回调可能多次触发（低清→高清/iCloud），只放行第一次，避免 continuation 二次 resume 闪退。
+                guard once.claim() else { return }
                 DispatchQueue.main.async { c.resume(returning: photo) }
             }
         }
@@ -91,8 +97,10 @@ final class DetailViewModel: ObservableObject {
               phAsset.mediaType == .video else { return }
         let options = PHVideoRequestOptions()
         options.isNetworkAccessAllowed = true // iCloud 未本地化：拉取可播放表示
+        let once = ResumeOnce()
         let avAsset: AVAsset? = await withCheckedContinuation { (c: CheckedContinuation<AVAsset?, Never>) in
             PHImageManager.default().requestAVAsset(forVideo: phAsset, options: options) { result, _, _ in
+                guard once.claim() else { return }
                 DispatchQueue.main.async { c.resume(returning: result) }
             }
         }
