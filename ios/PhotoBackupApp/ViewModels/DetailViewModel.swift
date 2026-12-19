@@ -72,7 +72,7 @@ final class DetailViewModel: ObservableObject {
         guard let localID = asset.localIdentifier,
               let phAsset = PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil).firstObject
         else { return }
-        let options = PHImageRequestOptions()
+        let options = PHLivePhotoRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.isNetworkAccessAllowed = true
         let once = ResumeOnce()
