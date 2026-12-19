@@ -120,9 +120,13 @@ curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install
 3. 若 `raw.githubusercontent.com` 打不开，脚本会**自动回退到 jsDelivr** 并对包做 SHA-256 校验，不要手动改地址；
 4. 看到 `siboot X.Y is installed` 后，按回车。屏幕出现绿色 `▶ siboot runs in this window` 即表示 **siboot 已成功启动**。
 
-> **关键（实测踩坑）：siboot 的界面在 a-Shell 内置浏览器，不在终端。**
-> 终端窗口出现 `siboot runs in this window` 后只接受 `quit`（关闭）/`log`（日志）/`refresh`（刷新 App）三个命令；在终端重复输 `siboot` 不会有任何反应（它已在运行，且不从此处读该命令）。
-> 要看主界面，点键盘上方工具栏的 **🌐 地球图标** 打开 a-Shell 内置浏览器；若无效，在终端输入 `internalbrowser` 回车。浏览器里应出现带 **Install / My apps / Tools / Settings** 标签的 siboot 页面。
+> **关键（已按官方源码 2.4.0 核实，纠正早先说法）：siboot 的界面在 a-Shell 内置网页视图，不在终端。**
+> - 安装成功后，siboot 会**自动**调用 `internalbrowser <随机URL>`，在 a-Shell 自身的内置浏览器（web view）里打开页面；终端会同时打印 `▶ siboot runs in this window`。
+> - **a-Shell 键盘工具栏上没有"🌐 地球图标"**（工具栏是 `→ 图片 刷新 剪贴板 #+= ↑ ↓ ← →`）；键盘左下角的地球是 iOS 输入法切换键，不是 siboot 入口。**不要找地球图标。**
+> - 页面没出现、或想重新打开时：在**同一个 a-Shell 窗口**的终端输入 `siboot` 回车即可。官方 `main.py` 逻辑：若 siboot 已在运行，再输 `siboot` 会调用 `show_page()` 重新打开页面（打印 `siboot is running already.`）。注意：安装**之前**输 `siboot` 没反应是正常的——那时命令还没装；安装**之后**输才有效。
+> - 单独输 `internalbrowser`（不带 URL）只会显示 `Usage: internalbrowser url`，打不开任何页面。正确用法是 `internalbrowser <URL>`；siboot 自己会带 URL 调用，无需手动输。
+> - 兜底：页面地址存在 `~/Documents/.siboot/running`（格式 `<端口> <32位key>`），若自动打开失败，可在终端执行 `cat ~/.siboot/running` 取到后拼成 `http://127.0.0.1:<端口>/<key>/` 再 `internalbrowser <该URL>`。
+> - 浏览器里应出现带 **Install / My apps / Tools / Settings** 标签的 siboot 页面。
 
 **安全红线**：只从 `github.com/FrizzleM/siboot` 和 `sideinstaller.net` 获取。任何群里、网盘里、视频描述里的"安装命令"都可能改过代码偷你的 Apple ID。地址里不是 `FrizzleM/siboot` 就不要粘贴。
 
@@ -178,8 +182,12 @@ curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install
 | `raw.githubusercontent.com` 打不开 | 脚本自动回退 jsDelivr；若自定义 IPA 从「文件」选则完全不需要联网下载 |
 | 设置里找不到「Pair with siboot」 | 保持 siboot 等待配对状态（画中画别关），入口会出现；确认开发者模式已开 |
 | 配对码输进去没反应 | 画中画被关、a-Shell 被系统后台冻结；重开 a-Shell 输入 `siboot` 再试 |
-| 终端输 `siboot` 没反应、只换行 | siboot 已在运行，界面在内置浏览器不在终端；点工具栏 🌐 地球图标或输 `internalbrowser` 查看主界面 |
+| 键盘工具栏没有地球图标 | 正常，a-Shell 没有这个按钮；键盘左下角地球是输入法切换键，不是入口 |
+| 安装前输 `siboot` 没反应、只换行 | 命令尚未安装，属正常；装完后再输 `siboot` 回车即会打开页面 |
+| 安装后看不到 siboot 页面 | 在终端输 `siboot` 回车重新打开；或 `cat ~/.siboot/running` 取地址后 `internalbrowser http://127.0.0.1:<端口>/<key>/` |
+| 单独输 `internalbrowser` 只显示 `Usage: internalbrowser url` | 该命令必须带 URL；siboot 会自动带 URL 调用，无需手动输 |
 | siboot 报 503 / -22410 | Apple 限流或客户端标识问题，等 5～15 分钟再试，不要连着重试 |
+| 卡在 **Connect the VPN**，红字 `This iPhone is on mobile data, not Wi-Fi` | 手机走了蜂窝数据，iOS 不接受蜂窝下的 loopback 新连接。连 Wi-Fi（状态栏须有 Wi-Fi 图标）+ 打开 WireGuard 的 Loopback 隧道，再点 Connect the VPN 重试；全程保持 Wi-Fi，别锁屏 |
 | `Turn on Loopback` 一直不消失 | WireGuard 隧道没开、不在 Wi-Fi、或别的 App 占了 51820 端口（关掉 SideStore/SideInstaller 再试） |
 | 打不开 App / 提示证书过期 | 7 天到期，按第 5 节续签 |
 | 提示「不受信任的开发者」 | 到设置 → 通用 → VPN 与设备管理信任你的 Apple ID |

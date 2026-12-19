@@ -3,13 +3,24 @@ import SwiftUI
 /// 根视图：未配对显示 Onboarding；已配对显示 4 Tab + 详情/下载导航。
 struct ContentView: View {
     @StateObject private var app = AppState()
+
+    var body: some View {
+        // AuthService 是 AppState 内部嵌套的 ObservableObject，直接读 app.auth.isPaired
+        // 不会订阅它的变化（配对成功后界面不切换）。交给显式 @ObservedObject 观察的子视图。
+        RootView(app: app, auth: app.auth)
+    }
+}
+
+private struct RootView: View {
+    @ObservedObject var app: AppState
+    @ObservedObject var auth: AuthService
     @State private var selection: AssetSelection?
     @State private var showDownloads = false
     @State private var tabSelection = 0
 
     var body: some View {
         Group {
-            if app.auth.isPaired {
+            if auth.isPaired {
                 mainTabs
             } else {
                 OnboardingView(vm: OnboardingViewModel(auth: app.auth))

@@ -41,9 +41,11 @@ final class NetworkService {
         method: String = "POST",
         body: (any Encodable)? = nil
     ) async throws -> T {
+        // 配对端点失败时服务端同样回 HTTP 401（业务码 40101 配对码无效），
+        // 不能按「登录失效」处理，否则会误删刚存好的 token 并清空配对状态。
         let (data, response) = try await send(
             baseURL: baseURL, path: "/api/v1" + path, method: method, query: nil,
-            body: body, token: nil, extraHeaders: nil
+            body: body, token: nil, extraHeaders: nil, interceptUnauthorized: false
         )
         return try decodeEnvelope(data, response: response)
     }
@@ -54,7 +56,7 @@ final class NetworkService {
     func healthCheck(baseURL: String) async throws {
         let (data, response) = try await send(
             baseURL: baseURL, path: "/api/v1/health", method: "GET", query: nil,
-            body: nil, token: nil, extraHeaders: nil
+            body: nil, token: nil, extraHeaders: nil, interceptUnauthorized: false
         )
         guard response.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -104,7 +106,8 @@ final class NetworkService {
         query: [URLQueryItem]?,
         body: (any Encodable)?,
         token: String?,
-        extraHeaders: [String: String]?
+        extraHeaders: [String: String]?,
+        interceptUnauthorized: Bool = true
     ) async throws -> (Data, HTTPURLResponse) {
         guard var components = URLComponents(string: baseURL + path) else {
             throw APIError.badRequest("URL 构造失败")
@@ -128,7 +131,7 @@ final class NetworkService {
             guard let http = resp as? HTTPURLResponse else {
                 throw APIError.transport("响应不是 HTTP")
             }
-            if http.statusCode == 401 {
+            if http.statusCode == 401 && interceptUnauthorized {
                 NotificationCenter.default.post(name: Self.unauthorizedNotification, object: nil)
                 throw APIError.unauthorized
             }
