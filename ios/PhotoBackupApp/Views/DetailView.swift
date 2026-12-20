@@ -157,6 +157,7 @@ struct PhotoDetailPager: View {
                         showsDelete: $showsDelete,
                         showsDownloads: $showsDownloads,
                         favorites: favorites,
+                        isDeleting: isDeleting,
                         onDismiss: { dismiss() },
                         onSelect: { id in selectFromFilmstrip(id) },
                         onToggleFavorite: { id in toggleFavorite(id) }
@@ -310,6 +311,7 @@ private struct ViewerChrome: View {
     @Binding var showsDelete: Bool
     @Binding var showsDownloads: Bool
     let favorites: Set<String>
+    let isDeleting: Bool
     let onDismiss: () -> Void
     let onSelect: (String) -> Void
     let onToggleFavorite: (String) -> Void
