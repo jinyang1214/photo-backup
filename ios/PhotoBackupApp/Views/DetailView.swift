@@ -162,6 +162,9 @@ struct PhotoDetailPager: View {
                         onSelect: { id in selectFromFilmstrip(id) },
                         onToggleFavorite: { id in toggleFavorite(id) }
                     )
+                    // 工具条自带顶部/底部安全区留白（ScreenInsets），整体铺满全屏，
+                    // 避免在安全区内再叠加安全区高度导致顶部出现大片空白。
+                    .ignoresSafeArea()
                     .transition(.opacity)
                 }
             }
@@ -338,8 +341,7 @@ private struct ViewerChrome: View {
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                topHeader
-                subHeader
+                topBlock
                 Spacer(minLength: 0)
                 bottomChrome
             }
@@ -359,6 +361,18 @@ private struct ViewerChrome: View {
                 .accessibilityLabel("播放视频")
             }
         }
+    }
+
+    // MARK: 顶部区域（白底）：返回/标题/更多 + 媒体类型胶囊行，全部位于照片上方
+
+    /// 顶部控制区：整块白底铺在照片之上，保证胶囊行永远落在白色区域、不压在照片上。
+    private var topBlock: some View {
+        VStack(spacing: 0) {
+            topHeader
+            subHeader
+        }
+        .frame(maxWidth: .infinity)
+        .background(Color.white)
     }
 
     // MARK: 顶部：返回 + 标题胶囊 + 更多
@@ -406,7 +420,8 @@ private struct ViewerChrome: View {
             .accessibilityLabel("更多")
         }
         .padding(.horizontal, 16)
-        .padding(.top, ScreenInsets.top + 6)
+        .padding(.top, ScreenInsets.top)
+        .frame(height: ScreenInsets.top + 50)
         .contentShape(Rectangle())
     }
 
@@ -453,28 +468,28 @@ private struct ViewerChrome: View {
         return Self.subtitleFormatter.string(from: date)
     }
 
-    // MARK: 次级行：媒体类型胶囊 + 详情胶囊
+    // MARK: 次级行：媒体类型胶囊 + 详情胶囊（白底上、照片上方）
 
     private var subHeader: some View {
         HStack {
             Button { mediaPillAction() } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: mediaSymbol)
                         .font(.system(size: 13, weight: .medium))
                     Text(mediaTitle)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .foregroundStyle(.black.opacity(0.75))
-                .padding(.horizontal, 11)
-                .frame(height: 30)
+                .foregroundStyle(Color.black.opacity(0.55))
+                .padding(.horizontal, 10)
+                .frame(height: 26)
                 .background(
-                    Capsule()
-                        .fill(Color.white)
-                        .shadow(color: .black.opacity(0.05), radius: 6, x: 0, y: 1)
+                    Capsule().fill(Color(uiColor: .secondarySystemBackground))
                 )
-                .overlay(Capsule().strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
+                .overlay(Capsule().strokeBorder(Color.black.opacity(0.1), lineWidth: 0.8))
+                .frame(height: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(mediaTitle)
@@ -482,28 +497,27 @@ private struct ViewerChrome: View {
             Spacer()
 
             Button { showsInfo = true } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     Image(systemName: "photo")
                         .font(.system(size: 13, weight: .medium))
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .foregroundStyle(.black.opacity(0.75))
-                .padding(.horizontal, 10)
-                .frame(height: 30)
+                .foregroundStyle(Color.black.opacity(0.55))
+                .padding(.horizontal, 8)
+                .frame(height: 26)
                 .background(
-                    Capsule()
-                        .fill(Color.white)
-                        .shadow(color: .black.opacity(0.05), radius: 6, x: 0, y: 1)
+                    Capsule().fill(Color(uiColor: .secondarySystemBackground))
                 )
-                .overlay(Capsule().strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
+                .overlay(Capsule().strokeBorder(Color.black.opacity(0.1), lineWidth: 0.8))
+                .frame(height: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("文件信息")
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 14)
-        .contentShape(Rectangle())
+        .padding(.horizontal, 16)
+        .padding(.top, 9)
     }
 
     private var mediaSymbol: String {
@@ -541,13 +555,16 @@ private struct ViewerChrome: View {
         VStack(spacing: 0) {
             if items.count > 1 {
                 filmstrip
-                    .padding(.bottom, 24)
+                    .padding(.bottom, 19)
             } else {
-                Spacer().frame(height: 24)
+                Spacer().frame(height: 31 + 19)
             }
             toolbar
         }
-        .padding(.bottom, max(14, ScreenInsets.bottom - 8))
+        .padding(.top, 10)
+        .padding(.bottom, max(14, ScreenInsets.bottom - 6))
+        .frame(maxWidth: .infinity)
+        .background(Color.white)
     }
 
     private var filmstrip: some View {
@@ -557,15 +574,14 @@ private struct ViewerChrome: View {
                     ForEach(items) { candidate in
                         let selected = candidate.id == item.id
                         FilmstripThumb(item: candidate, isSelected: selected)
-                            .padding(.horizontal, selected ? 10 : 0)
+                            .padding(.horizontal, selected ? 13 : 0)
                             .id(candidate.id)
                             .onTapGesture { onSelect(candidate.id) }
                     }
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 36)
+                .frame(height: 31)
             }
-            .frame(height: 36)
+            .frame(height: 31)
             .onAppear {
                 proxy.scrollTo(item.id, anchor: .center)
             }
@@ -606,7 +622,7 @@ private struct ViewerChrome: View {
             .disabled(isDeleting)
             .accessibilityLabel("删除")
         }
-        .padding(.horizontal, 26)
+        .padding(.horizontal, 28)
     }
 
     @ViewBuilder
@@ -731,7 +747,7 @@ private struct FilmstripThumb: View {
                     )
             }
         }
-        .frame(width: isSelected ? 34 : 23, height: 34)
+        .frame(width: isSelected ? 31 : 21, height: 31)
         .clipShape(RoundedRectangle(cornerRadius: isSelected ? 8 : 5, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .task(id: item.id) { await load() }
