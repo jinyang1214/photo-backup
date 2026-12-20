@@ -132,25 +132,46 @@ final class AppState: ObservableObject {
         guard auth.isPaired, !auth.activeBaseURL.isEmpty else { return }
         isLoading = true
         errorMessage = nil
-        let cursor = reset ? nil : (nextCursor.isEmpty ? nil : nextCursor)
-        var query: [URLQueryItem]? = nil
-        if let cursor { query = [URLQueryItem(name: "since", value: cursor)] }
+        let base = auth.activeBaseURL
+        let token = auth.activeToken
+        var collected: [Asset] = reset ? [] : assets
+        var seen = Set(collected.map(\.id))
+        if reset {
+            nextCursor = ""
+            hasMore = false
+        }
+        var cursor: String? = reset ? nil : (nextCursor.isEmpty ? nil : nextCursor)
 
         do {
-            let list: AssetListData = try await network.request(
-                baseURL: auth.activeBaseURL, path: "/assets", query: query, token: auth.activeToken
-            )
-            if reset {
-                assets = list.assets
-            } else {
-                // 按 id 去重合并，避免分页游标重叠导致重复格子。
-                var seen = Set(assets.map(\.id))
-                assets += list.assets.filter { seen.insert($0.id).inserted }
+            while true {
+                if Task.isCancelled { break }
+                var query: [URLQueryItem]? = nil
+                if let cursor, !cursor.isEmpty {
+                    query = [URLQueryItem(name: "since", value: cursor)]
+                }
+                let list: AssetListData = try await network.request(
+                    baseURL: base, path: "/assets", query: query, token: token
+                )
+                // 服务端每页默认 200 条：只请求第一页会出现「已备份 455 张、云空间只显示 200 张」。
+                // 这里按 nextCursor 连续翻页取完全部资产，按 id 去重，并边取边刷新列表。
+                let fresh = list.assets.filter { seen.insert($0.id).inserted }
+                collected.append(contentsOf: fresh)
+                assets = collected
+                let next = list.nextCursor
+                if next.isEmpty || list.assets.isEmpty || next == cursor {
+                    nextCursor = ""
+                    hasMore = false
+                    break
+                }
+                nextCursor = next
+                hasMore = true
+                cursor = next
             }
-            nextCursor = list.nextCursor
-            hasMore = !list.nextCursor.isEmpty
         } catch {
-            errorMessage = error.localizedDescription
+            // 翻页途中被取消（切换页面/刷新）不当作同步失败；保留已取到的部分，下次刷新补齐。
+            if !Task.isCancelled {
+                errorMessage = error.localizedDescription
+            }
         }
         isLoading = false
     }
