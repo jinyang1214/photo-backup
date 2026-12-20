@@ -151,6 +151,8 @@ struct DeviceCleanupView: View {
     @State private var showConfirm = false
     @State private var resultMessage: String?
     @State private var isLoading = true
+    /// 点击分组卡片里的缩略图 → 全屏看大图（可左右滑动、返回）。
+    @State private var viewer: CleanupViewerSelection?
 
     /// 应用"保留最近30天"后的候选。
     private var effectiveCandidates: [CleanupService.Candidate] {
@@ -194,6 +196,14 @@ struct DeviceCleanupView: View {
         .navigationBarTitleDisplayMode(.inline)
         // 从组内逐张选择页返回时重新计算候选，删除后列表立即刷新。
         .onAppear { Task { await load() } }
+        .fullScreenCover(item: $viewer) { selection in
+            PhotoDetailPager(
+                items: selection.items,
+                initialID: selection.id,
+                baseURL: app.baseURL,
+                token: app.activeToken
+            )
+        }
         .alert("确认释放", isPresented: $showConfirm) {
             Button("取消", role: .cancel) {}
             Button("释放 \(selectedCandidates.count) 张", role: .destructive) {
@@ -262,15 +272,21 @@ struct DeviceCleanupView: View {
             .disabled(items.isEmpty)
 
             if !items.isEmpty {
-                // 点缩略图这一行进入组内网格，逐张勾选要清理的照片。
-                NavigationLink {
-                    GroupPhotoPickerView(app: app, group: group, items: items)
-                } label: {
-                    HStack(spacing: 4) {
-                        ForEach(items.prefix(4)) { item in
+                // 每张缩略图单独可点：直接打开全屏大图；右侧入口仍进入组内逐张选择。
+                HStack(spacing: 4) {
+                    ForEach(items.prefix(4)) { item in
+                        Button {
+                            openViewer(item, in: items)
+                        } label: {
                             CleanupThumb(localIdentifier: item.id, side: 56)
                         }
-                        if items.count > 4 {
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("查看大图")
+                    }
+                    if items.count > 4 {
+                        Button {
+                            openViewer(items[4], in: items)
+                        } label: {
                             ZStack {
                                 DSColor.placeholder
                                 Text("+\(items.count - 4)")
@@ -280,7 +296,13 @@ struct DeviceCleanupView: View {
                             .frame(width: 56, height: 56)
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                         }
-                        Spacer(minLength: 0)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("查看后面的照片大图")
+                    }
+                    Spacer(minLength: 0)
+                    NavigationLink {
+                        GroupPhotoPickerView(app: app, group: group, items: items)
+                    } label: {
                         VStack(spacing: 3) {
                             Text("逐张选择")
                                 .font(.caption.weight(.semibold))
@@ -290,10 +312,10 @@ struct DeviceCleanupView: View {
                                 .foregroundStyle(DSColor.accent)
                         }
                         .padding(.leading, 6)
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(14)
@@ -373,7 +395,36 @@ struct DeviceCleanupView: View {
         }
     }
 
+    /// 把候选转成全屏看图条目：优先复用云端资产（可看文件信息/校验），没匹配到则用本机快照。
+    private func viewerItems(_ items: [CleanupService.Candidate]) -> [PhotoViewerItem] {
+        items.map { candidate in
+            if let asset = app.assets.first(where: { $0.localIdentifier == candidate.id }) {
+                return PhotoViewerItem(asset: asset, isVideo: candidate.isVideo)
+            }
+            return PhotoViewerItem(local: LocalPhoto(
+                id: candidate.id,
+                creationDate: candidate.creationDate,
+                isLive: candidate.isLive,
+                isVideo: candidate.isVideo
+            ))
+        }
+    }
+
+    private func openViewer(_ item: CleanupService.Candidate, in items: [CleanupService.Candidate]) {
+        let resolved = viewerItems(items)
+        let initialID = resolved.first(where: { candidate in
+            candidate.localPhoto?.id == item.id
+        })?.id ?? item.id
+        viewer = CleanupViewerSelection(id: initialID, items: resolved)
+    }
+
     static func formatBytes(_ bytes: Int64) -> String { CleanupHomeView.formatBytes(bytes) }
+}
+
+/// 全屏看图入口载荷：保留整组条目供左右滑动，id 为被点中的那张。
+private struct CleanupViewerSelection: Identifiable {
+    let id: String
+    let items: [PhotoViewerItem]
 }
 
 // MARK: - 清理缩略图
@@ -421,6 +472,9 @@ struct GroupPhotoPickerView: View {
     @State private var isWorking = false
     @State private var showConfirm = false
     @State private var alertMessage: String?
+    /// 长按格子 / 工具栏「看大图」进入全屏看图，单选状态不受影响。
+    @State private var viewer: CleanupViewerSelection?
+    @State private var suppressTap = false
 
     private var alertBinding: Binding<Bool> {
         Binding(
@@ -474,6 +528,16 @@ struct GroupPhotoPickerView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    let target = selectedItems.first ?? visibleItems.first
+                    guard let target else { return }
+                    openViewer(target, in: visibleItems)
+                } label: {
+                    Label("看大图", systemImage: "eye")
+                }
+                .disabled(isWorking || visibleItems.isEmpty)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button(selectedIDs.count == visibleItems.count ? "取消全选" : "全选") {
                     if selectedIDs.count == visibleItems.count {
                         selectedIDs.removeAll()
@@ -497,6 +561,14 @@ struct GroupPhotoPickerView: View {
         } message: {
             Text(alertMessage ?? "")
         }
+        .fullScreenCover(item: $viewer) { selection in
+            PhotoDetailPager(
+                items: selection.items,
+                initialID: selection.id,
+                baseURL: app.baseURL,
+                token: app.activeToken
+            )
+        }
     }
 
     @ViewBuilder
@@ -518,8 +590,17 @@ struct GroupPhotoPickerView: View {
         }
         .frame(width: side, height: side)
         .contentShape(Rectangle())
+        // 长按看大图；短按仍是勾选。suppressTap 防止长按结束时误触发一次勾选。
+        .onLongPressGesture(minimumDuration: 0.55) {
+            suppressTap = true
+            openViewer(item, in: visibleItems)
+        }
         .onTapGesture {
             guard !isWorking else { return }
+            if suppressTap {
+                suppressTap = false
+                return
+            }
             if selectedIDs.contains(item.id) {
                 selectedIDs.remove(item.id)
             } else {
@@ -558,6 +639,26 @@ struct GroupPhotoPickerView: View {
         .padding(.vertical, 10)
         .background(.ultraThinMaterial)
         .overlay(alignment: .top) { Divider() }
+    }
+
+    private func viewerItems(_ candidates: [CleanupService.Candidate]) -> [PhotoViewerItem] {
+        candidates.map { candidate in
+            if let asset = app.assets.first(where: { $0.localIdentifier == candidate.id }) {
+                return PhotoViewerItem(asset: asset, isVideo: candidate.isVideo)
+            }
+            return PhotoViewerItem(local: LocalPhoto(
+                id: candidate.id,
+                creationDate: candidate.creationDate,
+                isLive: candidate.isLive,
+                isVideo: candidate.isVideo
+            ))
+        }
+    }
+
+    private func openViewer(_ item: CleanupService.Candidate, in candidates: [CleanupService.Candidate]) {
+        let resolved = viewerItems(candidates)
+        let initialID = resolved.first(where: { $0.localPhoto?.id == item.id })?.id ?? item.id
+        viewer = CleanupViewerSelection(id: initialID, items: resolved)
     }
 
     @MainActor

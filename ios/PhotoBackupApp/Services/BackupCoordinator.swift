@@ -1,5 +1,6 @@
 import Foundation
 import Photos
+import UIKit
 
 /// 同时上传的照片张数（并发 worker 数）。1 = 串行（与旧行为一致）；默认 2；范围 1...4。
 /// 集中定义，避免设置页与备份循环各写一份魔法数字。
@@ -64,6 +65,11 @@ final class BackupCoordinator: ObservableObject {
     @Published private(set) var speedBytesPerSecond: Double = 0
     @Published private(set) var lastByteAt: Date?
 
+    /// 后台任务等待本轮结果时设置；前台 UI 不使用。只回调一次。
+    var onRunFinished: (@MainActor (TransferRecord.Status) -> Void)?
+    /// 离开 App 后继续跑完本轮的 UIKit 后台任务；过期时主动停止，避免被系统杀掉。
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+
     private var paused = false
     private let pauseFlag = PauseFlag()
     private var task: Task<Void, Never>?
@@ -101,6 +107,8 @@ final class BackupCoordinator: ObservableObject {
         speedWindowBytes = 0
         runSucceeded = 0
         runFailed = 0
+        beginBackgroundTaskIfNeeded()
+        BackupLiveBridge.start(total: assets.count, target: Self.targetLabel(auth.effectiveUploadTarget))
         let recordID = TransferHistoryStore.shared.begin(kind: .backup, total: assets.count)
 
         task = Task { [weak self] in
@@ -124,7 +132,7 @@ final class BackupCoordinator: ObservableObject {
                     completed: 0, succeeded: 0, failed: assets.count, bytes: 0,
                     detail: self.lastError
                 )
-                self.finish()
+                self.completeRun(status: .failed)
                 return
             }
 
@@ -188,7 +196,7 @@ final class BackupCoordinator: ObservableObject {
                 bytes: self.sessionBytes,
                 detail: finalDetail
             )
-            self.finish()
+            self.completeRun(status: finalStatus)
         }
         return true
     }
@@ -203,6 +211,13 @@ final class BackupCoordinator: ObservableObject {
             succeeded: self.runSucceeded,
             failed: self.runFailed,
             bytes: self.sessionBytes
+        )
+        BackupLiveBridge.update(
+            completed: self.completed,
+            total: self.total,
+            detail: self.currentName,
+            speed: Self.speedText(self.currentSpeed()),
+            failed: self.runFailed
         )
     }
 
@@ -311,6 +326,10 @@ final class BackupCoordinator: ObservableObject {
         speedBytesPerSecond = 0
         speedWindowStart = nil
         speedWindowBytes = 0
+        BackupLiveBridge.update(
+            phase: "已暂停", completed: self.completed, total: self.total,
+            detail: "已暂停，可回到 App 继续", speed: "", failed: self.runFailed, force: true
+        )
     }
 
     func resume() {
@@ -320,6 +339,10 @@ final class BackupCoordinator: ObservableObject {
         speedBytesPerSecond = 0
         speedWindowStart = nil
         speedWindowBytes = 0
+        BackupLiveBridge.update(
+            phase: "备份中", completed: self.completed, total: self.total,
+            detail: self.currentName, speed: "", failed: self.runFailed, force: true
+        )
     }
 
     /// 记录一次实际写入字节数并更新滑动平均速度（约每 0.5 秒结算一次，并做平滑）。
@@ -338,6 +361,11 @@ final class BackupCoordinator: ObservableObject {
             : speedBytesPerSecond * 0.4 + instant * 0.6
         speedWindowStart = now
         speedWindowBytes = 0
+        BackupLiveBridge.update(
+            completed: self.completed, total: self.total,
+            detail: self.currentName, speed: Self.speedText(speedBytesPerSecond),
+            failed: self.runFailed
+        )
     }
 
     /// 当前上传速度（字节/秒）：暂停、或超过 2.5 秒没有任何字节写入（例如正在从 iCloud 导出原图）时显示为 0。
@@ -348,12 +376,68 @@ final class BackupCoordinator: ObservableObject {
     }
 
     func cancel() {
+        guard isRunning else {
+            task?.cancel()
+            task = nil
+            return
+        }
         task?.cancel()
         task = nil
+        completeRun(status: .cancelled)
+    }
+
+    /// 一轮备份结束：结束灵动岛、释放后台任务、通知后台运行器，最后清理 UI 状态。
+    private func completeRun(status: TransferRecord.Status) {
+        let phase: String
+        switch status {
+        case .completed: phase = "已完成"
+        case .partial: phase = "部分完成"
+        case .failed: phase = "备份失败"
+        case .cancelled: phase = "已取消"
+        case .running: phase = "备份中"
+        }
+        // end 自带最终内容，不再额外 update，避免两条异步更新乱序。
+        BackupLiveBridge.end(phase: phase)
+        let callback = onRunFinished
+        onRunFinished = nil
+        callback?(status)
         finish()
     }
 
+    private static func targetLabel(_ target: UploadTarget) -> String {
+        switch target {
+        case .backupOnly: return "家中备机"
+        case .both: return "主机 + 备机"
+        case .hostOnly: return "公司主机"
+        }
+    }
+
+    private static func speedText(_ bytesPerSecond: Double) -> String {
+        guard bytesPerSecond > 0 else { return "" }
+        if bytesPerSecond >= 1024 * 1024 {
+            return String(format: "%.1f MB/s", bytesPerSecond / (1024 * 1024))
+        }
+        return String(format: "%.0f KB/s", bytesPerSecond / 1024)
+    }
+
+    private func beginBackgroundTaskIfNeeded() {
+        guard backgroundTaskID == .invalid else { return }
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "BaBe 照片备份") { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isRunning else { return }
+                self.cancel()
+            }
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTaskID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTaskID)
+        backgroundTaskID = .invalid
+    }
+
     private func finish() {
+        endBackgroundTask()
         isRunning = false
         isPaused = false
         currentName = ""

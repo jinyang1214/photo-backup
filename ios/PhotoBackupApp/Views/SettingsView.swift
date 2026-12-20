@@ -13,6 +13,8 @@ struct SettingsView: View {
     @State private var backupMessageOK = false
     /// 本机真实缓存占用（临时导出文件 + 看图云端预览缓存 + URL 缓存），与云端备份容量分开显示。
     @State private var localCacheBytes: Int64 = 0
+    @State private var autoBackupEnabled = AutoBackupSettings.enabled
+    @State private var liveActivityEnabled = LiveActivitySettings.enabled
 
     var body: some View {
         NavigationStack {
@@ -31,6 +33,13 @@ struct SettingsView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .appDidBecomeActive)) { _ in
                 refreshLocalCacheSize()
+            }
+            .onChange(of: autoBackupEnabled) { enabled in
+                AutoBackupSettings.enabled = enabled
+                if enabled { BackgroundBackupScheduler.scheduleIfNeeded() }
+            }
+            .onChange(of: liveActivityEnabled) { enabled in
+                LiveActivitySettings.enabled = enabled
             }
         }
     }
@@ -178,6 +187,11 @@ struct SettingsView: View {
                 }
             }
             Text("同时上传多张可更快，但临时原图占用也更大。1 张 = 逐张串行，最省内存。")
+                .font(.caption)
+                .foregroundStyle(DSColor.fg2)
+            Toggle("后台自动备份", isOn: $autoBackupEnabled)
+            Toggle("灵动岛显示进度", isOn: $liveActivityEnabled)
+            Text("后台自动备份用系统后台任务定期补传未备份照片，遵循「仅 WiFi 上传」；灵动岛需 iOS 16.1 及以上，进度为本机实时更新，不依赖服务器推送。")
                 .font(.caption)
                 .foregroundStyle(DSColor.fg2)
             LabeledContent("原图画质", value: "原图（不可降质）")

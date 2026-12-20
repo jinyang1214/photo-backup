@@ -59,6 +59,8 @@
 		A1C100000000000000000001 /* CleanupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C1000000000000000000A1 /* CleanupService.swift */; };
 		A1C100000000000000000002 /* CleanupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C1000000000000000000A2 /* CleanupView.swift */; };
 		A1C100000000000000000003 /* SimilarPhotosView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C1000000000000000000A3 /* SimilarPhotosView.swift */; };
+		A1C100000000000000000004 /* BackupLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C1000000000000000000A4 /* BackupLiveActivity.swift */; };
+		A1C100000000000000000005 /* BackgroundBackupScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C1000000000000000000A5 /* BackgroundBackupScheduler.swift */; };
 		/* End PBXBuildFile section */
 
 		/* Begin PBXFileReference section */
@@ -116,6 +118,8 @@
 		A1C1000000000000000000A1 /* CleanupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/CleanupService.swift; sourceTree = "<group>"; };
 		A1C1000000000000000000A2 /* CleanupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/CleanupView.swift; sourceTree = "<group>"; };
 		A1C1000000000000000000A3 /* SimilarPhotosView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/SimilarPhotosView.swift; sourceTree = "<group>"; };
+		A1C1000000000000000000A4 /* BackupLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BackupLiveActivity.swift; sourceTree = "<group>"; };
+		A1C1000000000000000000A5 /* BackgroundBackupScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BackgroundBackupScheduler.swift; sourceTree = "<group>"; };
 		/* End PBXFileReference section */
 
 		/* Begin PBXFrameworksBuildPhase section */
@@ -220,6 +224,8 @@
 				A1C1000000000000000000A1 /* CleanupService.swift */,
 				A1C1000000000000000000A2 /* CleanupView.swift */,
 				A1C1000000000000000000A3 /* SimilarPhotosView.swift */,
+				A1C1000000000000000000A4 /* BackupLiveActivity.swift */,
+				A1C1000000000000000000A5 /* BackgroundBackupScheduler.swift */,
 				9086EB4FABCDA7AC931040E5 /* Assets.xcassets */,
 			);
 			path = PhotoBackupApp;
@@ -364,6 +370,8 @@
 				A1C100000000000000000001 /* CleanupService.swift in Sources */,
 				A1C100000000000000000002 /* CleanupView.swift in Sources */,
 				A1C100000000000000000003 /* SimilarPhotosView.swift in Sources */,
+				A1C100000000000000000004 /* BackupLiveActivity.swift in Sources */,
+				A1C100000000000000000005 /* BackgroundBackupScheduler.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
