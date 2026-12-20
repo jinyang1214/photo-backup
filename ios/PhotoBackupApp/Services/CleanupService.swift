@@ -145,7 +145,8 @@ enum CleanupService {
     /// 相似度百分比：距离越小越相似（0 距离 = 100%）。
     static func similarity(_ a: UInt64, _ b: UInt64) -> Int {
         let dist = hamming(a, b)
-        return max(0, 100 - Int(Double(dist) / 64.0 * 100.0).rounded())
+        let percent = ((Double(dist) / 64.0) * 100.0).rounded()
+        return max(0, 100 - Int(percent))
     }
 
     /// 按感知哈希把候选聚类为相似组。
