@@ -38,6 +38,32 @@ func (r DeviceRepository) Create(ctx context.Context, q db.Querier, d *models.De
 	return err
 }
 
+// GetByID 按设备 ID 查找设备，不存在返回 nil。
+func (r DeviceRepository) GetByID(ctx context.Context, q db.Querier, id string) (*models.Device, error) {
+	var d models.Device
+	var last sql.NullString
+	err := q.QueryRowContext(ctx, `
+		SELECT id, pair_code_hash, name, token_hash, created_at, last_seen_at
+		FROM devices WHERE id = ?`, id).Scan(
+		&d.ID, &d.PairCodeHash, &d.Name, &d.TokenHash, &d.CreatedAt, &last)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.LastSeenAt = nullableString(last)
+	return &d, nil
+}
+
+// Rotate 重新配对时沿用既有设备：更新 token_hash / pair_code_hash / 名称，保留 id 与历史资产。
+func (r DeviceRepository) Rotate(ctx context.Context, q db.Querier, id, name, pairCodeHash, tokenHash string) error {
+	_, err := q.ExecContext(ctx, `
+		UPDATE devices SET name = ?, pair_code_hash = ?, token_hash = ? WHERE id = ?`,
+		name, pairCodeHash, tokenHash, id)
+	return err
+}
+
 // Touch 更新最后活跃时间。
 func (r DeviceRepository) Touch(ctx context.Context, q db.Querier, id, now string) error {
 	_, err := q.ExecContext(ctx, "UPDATE devices SET last_seen_at=? WHERE id=?", now, id)

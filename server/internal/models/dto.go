@@ -4,6 +4,9 @@ package models
 type PairRequest struct {
 	PairCode   string `json:"pairCode" binding:"required,len=6"`
 	DeviceName string `json:"deviceName" binding:"required,min=1,max=64"`
+	// DeviceID 可选：客户端已有设备身份时传入，服务端沿用同一设备并轮换 token，
+	// 避免"重新配对"被当成新设备而看不到历史备份。不传则创建新设备（向后兼容）。
+	DeviceID string `json:"deviceId"`
 }
 
 // PairData 对应 openapi PairData。token 明文仅此一次返回。

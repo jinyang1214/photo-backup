@@ -203,6 +203,8 @@ struct CompleteRequest: Encodable {
 struct PairRequest: Encodable {
     let pairCode: String
     let deviceName: String
+    /// 已有设备身份时带上，服务端沿用同一设备并轮换 token，重新配对不会丢历史备份。
+    let deviceId: String?
 }
 
 extension ISO8601DateFormatter {

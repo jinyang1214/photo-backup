@@ -32,18 +32,32 @@ func (s *AuthService) Pair(ctx context.Context, req *models.PairRequest) (*model
 		return nil, apperror.PairFailed()
 	}
 
+	// 客户端带已有 deviceId 且该设备存在时沿用原设备（轮换 token），历史资产/相簿归属不变。
+	// 否则创建新设备。
 	deviceID := utils.NewID("d")
 	token := utils.NewToken()
 	now := utils.NowISO()
-	device := &models.Device{
-		ID:           deviceID,
-		PairCodeHash: utils.SHA256String(req.PairCode),
-		Name:         req.DeviceName,
-		TokenHash:    utils.SHA256String(token),
-		CreatedAt:    now,
-	}
+	pairCodeHash := utils.SHA256String(req.PairCode)
+	tokenHash := utils.SHA256String(token)
 
 	err := s.db.WithImmediate(ctx, func(q db.Querier) error {
+		if req.DeviceID != "" {
+			existing, err := s.devices.GetByID(ctx, q, req.DeviceID)
+			if err != nil {
+				return err
+			}
+			if existing != nil {
+				deviceID = existing.ID
+				return s.devices.Rotate(ctx, q, existing.ID, req.DeviceName, pairCodeHash, tokenHash)
+			}
+		}
+		device := &models.Device{
+			ID:           deviceID,
+			PairCodeHash: pairCodeHash,
+			Name:         req.DeviceName,
+			TokenHash:    tokenHash,
+			CreatedAt:    now,
+		}
 		return s.devices.Create(ctx, q, device)
 	})
 	if err != nil {

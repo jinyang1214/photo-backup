@@ -615,6 +615,7 @@ components:
       properties:
         pairCode: { type: string, minLength: 6, maxLength: 6, description: NAS 生成的一次性 6 位配对码 }
         deviceName: { type: string, minLength: 1, maxLength: 64 }
+        deviceId: { type: string, description: 可选；客户端已有设备身份时传入，服务端沿用同一设备并轮换 token（重新配对保留历史备份），不传则新建设备 }
     PairData:
       type: object
       required: [token, deviceId]

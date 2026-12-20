@@ -7,7 +7,15 @@ final class AuthService: ObservableObject {
         didSet { UserDefaults.standard.set(baseURL, forKey: Keys.baseURL) }
     }
     @Published private(set) var deviceId: String? {
-        didSet { UserDefaults.standard.set(deviceId, forKey: Keys.deviceId) }
+        didSet {
+            if let id = deviceId {
+                UserDefaults.standard.set(id, forKey: Keys.deviceId)
+                try? KeychainStore.save(token: id, account: "deviceId")
+            } else {
+                UserDefaults.standard.removeObject(forKey: Keys.deviceId)
+                KeychainStore.delete(account: "deviceId")
+            }
+        }
     }
     @Published private(set) var isPaired: Bool = false
 
@@ -22,6 +30,7 @@ final class AuthService: ObservableObject {
         self.network = network
         self.baseURL = UserDefaults.standard.string(forKey: Keys.baseURL) ?? ""
         self.deviceId = UserDefaults.standard.string(forKey: Keys.deviceId)
+            ?? KeychainStore.load(account: "deviceId")
         self.isPaired = KeychainStore.load() != nil
     }
 
@@ -56,7 +65,7 @@ final class AuthService: ObservableObject {
         guard !address.isEmpty else { throw APIError.badRequest("请先填写 NAS 地址") }
         guard pairCode.count == 6 else { throw APIError.pairFailed("配对码需为 6 位数字") }
 
-        let req = PairRequest(pairCode: pairCode, deviceName: deviceName)
+        let req = PairRequest(pairCode: pairCode, deviceName: deviceName, deviceId: deviceId)
         let data: PairData = try await network.requestWithoutAuth(
             baseURL: address, path: "/auth/pair", method: "POST", body: req
         )
@@ -65,9 +74,9 @@ final class AuthService: ObservableObject {
         isPaired = true
     }
 
+    /// 重新配对：只清 token，保留设备身份（deviceId），重新配对后仍归属同一设备、历史备份可见。
     func disconnect() {
         KeychainStore.delete()
-        deviceId = nil
         isPaired = false
     }
 
