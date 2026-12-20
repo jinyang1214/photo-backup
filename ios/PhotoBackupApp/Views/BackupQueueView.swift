@@ -54,15 +54,14 @@ struct BackupQueueView: View {
                 }
             }
             if auth.hasBackupCloud {
-                HStack(spacing: 6) {
-                    Image(systemName: auth.backupCloudOnline ? "checkmark.circle.fill" : "wifi.slash")
+                let target = auth.effectiveUploadTarget
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: cloudStatusIcon(target))
                         .font(.system(size: 14))
-                        .foregroundStyle(auth.backupCloudOnline ? DSColor.success : DSColor.fg2)
-                    Text(auth.backupCloudOnline
-                         ? "双活备机在线：每张照片同时写入主机和备机"
-                         : "备机离线（仅家庭 Wi-Fi 可用）：本次只同步主机")
+                        .foregroundStyle(cloudStatusColor(target))
+                    Text(cloudStatusText(target))
                         .font(.caption)
-                        .foregroundStyle(DSColor.fg2)
+                        .foregroundStyle(target == .backupOnly && !auth.backupCloudOnline ? DSColor.danger : DSColor.fg2)
                     Spacer(minLength: 0)
                 }
             }
@@ -77,6 +76,11 @@ struct BackupQueueView: View {
                     .font(.caption)
                     .foregroundStyle(DSColor.danger)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let err = app.errorMessage {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(DSColor.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(16)
@@ -87,6 +91,44 @@ struct BackupQueueView: View {
         guard app.backup.isRunning else { return nil }
         let prefix = app.backup.currentName.hasPrefix("备机") ? "正在写备机" : "正在写主机"
         return "\(prefix) · \(app.backup.completed)/\(max(app.backup.total, 1))"
+    }
+
+    /// 写入位置对应的状态文案：仅备机（家中存储）/ 双写 / 仅主机（公司电脑）。
+    private func cloudStatusText(_ target: UploadTarget) -> String {
+        switch target {
+        case .backupOnly:
+            return auth.backupCloudOnline
+                ? "仅传备机（家中电脑）在线：照片只写入备机，主机不保存"
+                : "仅传备机（家中电脑）离线：无法备份与查看云空间，请连接家中 Wi-Fi"
+        case .both:
+            return auth.backupCloudOnline
+                ? "主机 + 备机在线：每张照片同时写入主机和备机"
+                : "备机离线（仅家庭 Wi-Fi 可用）：本次只写主机"
+        case .hostOnly:
+            return "仅写主机（公司电脑）：备机不写入"
+        }
+    }
+
+    private func cloudStatusIcon(_ target: UploadTarget) -> String {
+        switch target {
+        case .backupOnly:
+            return auth.backupCloudOnline ? "checkmark.circle.fill" : "wifi.slash"
+        case .both:
+            return auth.backupCloudOnline ? "checkmark.circle.fill" : "wifi.slash"
+        case .hostOnly:
+            return "internaldrive"
+        }
+    }
+
+    private func cloudStatusColor(_ target: UploadTarget) -> Color {
+        switch target {
+        case .backupOnly:
+            return auth.backupCloudOnline ? DSColor.success : DSColor.danger
+        case .both:
+            return auth.backupCloudOnline ? DSColor.success : DSColor.fg2
+        case .hostOnly:
+            return DSColor.fg2
+        }
     }
 
     private func statCell(_ title: String, _ value: String) -> some View {

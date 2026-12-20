@@ -28,9 +28,9 @@ struct SettingsView: View {
     }
 
     private var serverSection: some View {
-        Section("服务器") {
+        Section("主机（公司电脑）") {
             VStack(alignment: .leading, spacing: 6) {
-                Text("NAS 地址").font(.caption).foregroundStyle(DSColor.fg2)
+                Text("主机地址").font(.caption).foregroundStyle(DSColor.fg2)
                 TextField("192.168.1.10:8080", text: $vm.address)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -63,27 +63,39 @@ struct SettingsView: View {
         }
     }
 
-    /// 备用云端：同局域网第二台电脑，作为双活的第二份云端（备份时每张照片两台同时各写一份）。
+    /// 备机 = 家中电脑（局域网存储）。照片写入位置可选：仅备机（家中存储）/ 主机+备机（双写）/ 仅主机（公司电脑）。
     private var backupCloudSection: some View {
-        Section("备用云端（局域网双活）") {
+        Section("备机（家中电脑存储）") {
             if auth.hasBackupCloud {
                 LabeledContent("备机地址", value: auth.backupBaseURL)
                 HStack(spacing: 8) {
                     Image(systemName: auth.backupCloudOnline ? "checkmark.circle.fill" : "wifi.slash")
                         .foregroundStyle(auth.backupCloudOnline ? DSColor.success : DSColor.fg2)
-                    Text(auth.backupCloudOnline ? "在线：备份时每张照片同时写入备机" : "离线：仅同步主机（备机仅家庭 Wi-Fi 可用）")
+                    Text(auth.backupCloudOnline ? "在线（仅家庭 Wi-Fi 可用）" : "离线（仅家庭 Wi-Fi 可用）")
                         .font(.caption)
                         .foregroundStyle(DSColor.fg2)
                     Spacer(minLength: 0)
                     Button("检测") { Task { _ = await auth.probeBackupCloud() } }
                         .frame(minHeight: 44)
                 }
-                Text("备机离线时照常备份主机；回到家庭 Wi-Fi 后再点一次「一键备份」会自动补齐备机缺的照片。")
+                Picker("照片写入位置", selection: Binding(
+                    get: { auth.uploadTarget },
+                    set: { target in
+                        auth.setUploadTarget(target)
+                        Task { await app.reloadCloud() }
+                    }
+                )) {
+                    ForEach(UploadTarget.allCases) { target in
+                        Text(target.title).tag(target)
+                    }
+                }
+                Text(uploadTargetHint)
                     .font(.caption)
                     .foregroundStyle(DSColor.fg2)
                 Button("移除备机", role: .destructive) {
                     auth.removeBackupCloud()
                     backupMessage = nil
+                    Task { await app.reloadCloud() }
                 }
                 .frame(minHeight: 44)
             } else {
@@ -110,10 +122,22 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(backupMessageOK ? DSColor.success : DSColor.danger)
                 }
-                Text("在第二台电脑运行「BaBe 备机云端」后，把窗口里显示的 6 位配对码填到这里；地址填第二台电脑的局域网地址（如 192.168.0.120:8080）。")
+                Text("在第二台电脑运行「BaBe 备机云端」后，把窗口里显示的 6 位配对码填到这里；地址填第二台电脑的局域网地址（如 192.168.0.120:8080）。添加后备机默认作为照片存储：只写备机（家中电脑）。")
                     .font(.caption)
                     .foregroundStyle(DSColor.fg2)
             }
+        }
+    }
+
+    /// 写入位置说明：让「只存家中电脑 / 双写 / 只存公司电脑」的后果一眼可见。
+    private var uploadTargetHint: String {
+        switch auth.uploadTarget {
+        case .backupOnly:
+            return "只写家中电脑（备机）：照片仅存家中电脑，主机（公司电脑）不保存照片；云空间也读取备机。备机离线（如不在家）时无法备份与查看云空间，需连接家中 Wi-Fi；可随时在此切换。"
+        case .both:
+            return "双写：每张照片同时写入主机（公司电脑）和备机（家中电脑）。备机离线时只写主机，回家后再点一次「一键备份」会自动补齐备机缺的照片。"
+        case .hostOnly:
+            return "只写主机（公司电脑）：备机不写入，云空间读取主机。"
         }
     }
 
@@ -127,8 +151,9 @@ struct SettingsView: View {
                 deviceName: UIDevice.current.name
             )
             backupMessageOK = true
-            backupMessage = "备机已配对：备份时每张照片会同时写入两台电脑"
+            backupMessage = "备机已配对：默认只写备机（家中电脑），可在「照片写入位置」切换"
             backupCode = ""
+            await app.reloadCloud()
         } catch {
             backupMessageOK = false
             backupMessage = error.localizedDescription

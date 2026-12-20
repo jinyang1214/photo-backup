@@ -1,5 +1,25 @@
 import Foundation
 
+/// 照片写入目标（设置页可选）：
+/// - backupOnly：只写备机（家中电脑，作为唯一存储）；云空间展示/删除/还原也以备机为准；
+/// - both：主机 + 备机同时写（双活）；云空间以主机为准；
+/// - hostOnly：只写主机（公司电脑）。
+enum UploadTarget: String, CaseIterable, Identifiable {
+    case backupOnly
+    case both
+    case hostOnly
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .backupOnly: return "仅备机（家中存储）"
+        case .both: return "主机 + 备机（双写）"
+        case .hostOnly: return "仅主机（公司电脑）"
+        }
+    }
+}
+
 /// NAS 地址与配对状态。地址存本地配置，token 存 Keychain，二者不混放。
 @MainActor
 final class AuthService: ObservableObject {
@@ -39,6 +59,30 @@ final class AuthService: ObservableObject {
     private static let backupDeviceKey = "auth.backupDeviceId"
     private static let backupDeviceAccount = "backupDeviceId"
     private static let backupTokenAccount = "backup"
+    private static let uploadTargetKey = "backup.uploadTarget"
+
+    /// 写入目标，默认仅备机（家中电脑存储）：一旦配好备机，备份与云空间都以它为唯一存储；
+    /// 未配置备机时自动退回主机，不影响首次使用。
+    @Published private(set) var uploadTarget: UploadTarget = .backupOnly
+
+    /// 生效的写入目标：未配置备机时「仅备机」自动按主机执行。
+    var effectiveUploadTarget: UploadTarget {
+        if uploadTarget == .backupOnly && !hasBackupCloud { return .hostOnly }
+        return uploadTarget
+    }
+
+    /// 当前云空间读取/删除/还原是否走备机（仅备机模式下以家中电脑为存储）。
+    var isBackupStorageActive: Bool { effectiveUploadTarget == .backupOnly }
+
+    /// 当前活动云端的地址与凭证：云空间列表、统计、详情、下载、删除统一使用。
+    /// token 为 nil 时沿用主云端 Keychain 凭证；非 nil 为备机显式凭证（401 不会清主登录）。
+    var activeBaseURL: String { isBackupStorageActive ? backupBaseURL : baseURL }
+    var activeToken: String? { isBackupStorageActive ? backupToken : nil }
+
+    func setUploadTarget(_ target: UploadTarget) {
+        if uploadTarget != target { uploadTarget = target }
+        UserDefaults.standard.set(target.rawValue, forKey: Self.uploadTargetKey)
+    }
 
     var hasBackupCloud: Bool {
         !backupBaseURL.isEmpty && KeychainStore.load(account: Self.backupTokenAccount) != nil
@@ -129,6 +173,8 @@ final class AuthService: ObservableObject {
         self.deviceId = UserDefaults.standard.string(forKey: Keys.deviceId)
             ?? KeychainStore.load(account: "deviceId")
         self.isPaired = KeychainStore.load() != nil
+        self.uploadTarget = UploadTarget(rawValue: UserDefaults.standard.string(forKey: Self.uploadTargetKey) ?? "")
+            ?? .backupOnly
     }
 
     var token: String? { KeychainStore.load() }

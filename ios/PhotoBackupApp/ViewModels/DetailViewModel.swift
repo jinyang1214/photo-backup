@@ -23,6 +23,8 @@ final class DetailViewModel: ObservableObject {
     private var placeGeocoder: CLGeocoder?
     private var didResolvePlace = false
     private let baseURL: String
+    /// 显式凭证：仅备机模式为家中电脑 token；nil 表示沿用主云端 Keychain 凭证。
+    private let token: String?
     /// 云空间资产 ID；仅本机（未备份）照片为 nil。
     private let cloudAssetID: String?
     /// 仅本机的照片快照（云空间页面为 nil）。
@@ -30,18 +32,20 @@ final class DetailViewModel: ObservableObject {
     private var didLoad = false
 
     /// 云空间资产详情（读服务端资源/校验）。
-    init(assetID: String, baseURL: String, network: NetworkService = .shared) {
+    init(assetID: String, baseURL: String, token: String? = nil, network: NetworkService = .shared) {
         self.cloudAssetID = assetID
         self.localPhoto = nil
         self.baseURL = baseURL
+        self.token = token
         self.network = network
     }
 
     /// 仅本机（尚未备份到云空间）的照片：不请求服务端，只从系统相册取预览。
-    init(local: LocalPhoto, baseURL: String, network: NetworkService = .shared) {
+    init(local: LocalPhoto, baseURL: String, token: String? = nil, network: NetworkService = .shared) {
         self.cloudAssetID = nil
         self.localPhoto = local
         self.baseURL = baseURL
+        self.token = token
         self.network = network
     }
 
@@ -98,9 +102,11 @@ final class DetailViewModel: ObservableObject {
         }
         guard let cloudAssetID else { return }
         do {
-            let detail: Asset = try await network.request(baseURL: baseURL, path: "/assets/\(cloudAssetID)")
+            let detail: Asset = try await network.request(
+                baseURL: baseURL, path: "/assets/\(cloudAssetID)", token: token
+            )
             let list: ResourceListData = try await network.request(
-                baseURL: baseURL, path: "/assets/\(cloudAssetID)/resources"
+                baseURL: baseURL, path: "/assets/\(cloudAssetID)/resources", token: token
             )
             asset = detail
             resources = list.resources
@@ -259,7 +265,7 @@ final class DetailViewModel: ObservableObject {
         guard let cloudAssetID else { return }
         struct DeletedResult: Decodable { let deleted: Bool }
         let _: DeletedResult = try await network.request(
-            baseURL: baseURL, path: "/assets/\(cloudAssetID)", method: "DELETE"
+            baseURL: baseURL, path: "/assets/\(cloudAssetID)", method: "DELETE", token: token
         )
     }
 
@@ -297,6 +303,7 @@ final class DetailViewModel: ObservableObject {
                     expectedSHA: resource.sha256,
                     expectedSize: resource.size,
                     to: file,
+                    token: token,
                     onProgress: { _ in },
                     shouldPause: { false }
                 )

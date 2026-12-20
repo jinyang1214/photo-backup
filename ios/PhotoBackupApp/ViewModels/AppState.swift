@@ -97,7 +97,9 @@ final class AppState: ObservableObject {
             .store(in: &cancellables)
     }
 
-    var baseURL: String { auth.baseURL }
+    /// 当前活动云端地址（仅备机模式为家中电脑，其余为公司主机）与显式凭证。
+    var baseURL: String { auth.activeBaseURL }
+    var activeToken: String? { auth.activeToken }
 
     func bootstrap() async {
         photos.refreshAuthorization()
@@ -127,7 +129,7 @@ final class AppState: ObservableObject {
     }
 
     func loadAssets(reset: Bool) async {
-        guard auth.isPaired, !auth.baseURL.isEmpty else { return }
+        guard auth.isPaired, !auth.activeBaseURL.isEmpty else { return }
         isLoading = true
         errorMessage = nil
         let cursor = reset ? nil : (nextCursor.isEmpty ? nil : nextCursor)
@@ -136,7 +138,7 @@ final class AppState: ObservableObject {
 
         do {
             let list: AssetListData = try await network.request(
-                baseURL: auth.baseURL, path: "/assets", query: query
+                baseURL: auth.activeBaseURL, path: "/assets", query: query, token: auth.activeToken
             )
             if reset {
                 assets = list.assets
@@ -156,7 +158,9 @@ final class AppState: ObservableObject {
     func loadStats() async {
         guard auth.isPaired else { return }
         do {
-            let value: StatsData = try await network.request(baseURL: auth.baseURL, path: "/stats")
+            let value: StatsData = try await network.request(
+                baseURL: auth.activeBaseURL, path: "/stats", token: auth.activeToken
+            )
             stats = value
             failedAssetIDs = Set(value.failedItems.map(\.assetId))
         } catch {
@@ -189,6 +193,19 @@ final class AppState: ObservableObject {
     }
 
     func refreshAfterBackup() async {
+        await loadAssets(reset: true)
+        await loadStats()
+    }
+
+    /// 切换写入位置 / 添加或移除备机后：清空旧云空间快照并从当前活动云端重新加载
+    /// （仅备机模式读家中电脑，其余读主机），避免短暂展示另一台电脑的旧数据。
+    func reloadCloud() async {
+        assets = []
+        stats = nil
+        failedAssetIDs = []
+        nextCursor = ""
+        hasMore = false
+        errorMessage = nil
         await loadAssets(reset: true)
         await loadStats()
     }

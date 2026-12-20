@@ -61,7 +61,8 @@ struct BackupStatusBar: View {
     }
 
     private var subtitle: String? {
-        guard let stats, errorMessage == nil else { return nil }
+        if let errorMessage { return errorMessage }
+        guard let stats else { return nil }
         return "已备份 \(stats.readyCount) / 共 \(stats.assetCount) 张"
     }
 }

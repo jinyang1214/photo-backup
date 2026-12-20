@@ -37,12 +37,14 @@ final class DownloadService {
     }
 
     /// 单资源下载到沙盒文件，支持断点续传（本地已存在字节数即 offset）。
+    /// - Parameter token: 显式凭证（仅备机模式为家中电脑）；nil 用主云端 Keychain 凭证。
     func download(
         baseURL: String,
         resourceID: String,
         expectedSHA: String,
         expectedSize: Int64,
         to fileURL: URL,
+        token: String? = nil,
         onProgress: @escaping (DownloadProgress) -> Void,
         shouldPause: @escaping () -> Bool
     ) async throws {
@@ -70,7 +72,8 @@ final class DownloadService {
                 absoluteURL: URL(string: baseURL + "/api/v1/resources/\(resourceID)/content")!,
                 method: "GET",
                 headers: ["Range": range],
-                body: nil
+                body: nil,
+                token: token
             )
             guard response.statusCode == 206 else {
                 throw DownloadError.invalidRange

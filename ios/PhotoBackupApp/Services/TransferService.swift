@@ -30,6 +30,7 @@ final class TransferService {
         case sessionExpired
         case checksumUnavailable
         case uploadFailed(Int)
+        case backupNotConfigured
 
         var errorDescription: String? {
             switch self {
@@ -38,6 +39,7 @@ final class TransferService {
             case .sessionExpired: return "上传会话已过期，请重新登记资源"
             case .checksumUnavailable: return "无法计算文件校验和"
             case .uploadFailed(let code): return "上传失败（HTTP \(code)）"
+            case .backupNotConfigured: return "备机（家中电脑）凭证不可用，请到设置重新添加备机"
             }
         }
     }

@@ -42,7 +42,7 @@ private struct RootView: View {
             tabSelection = 1
         }
         .fullScreenCover(item: $selection) { item in
-            PhotoDetailPager(items: item.items, initialID: item.id, baseURL: app.baseURL)
+            PhotoDetailPager(items: item.items, initialID: item.id, baseURL: app.baseURL, token: app.activeToken)
         }
     }
 

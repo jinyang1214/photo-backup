@@ -22,9 +22,11 @@ final class DownloadQueueViewModel: ObservableObject {
     private let pauseFlag = PauseFlag()
     private let network: NetworkService
     private let baseURL: String
+    private let token: String?
 
-    init(baseURL: String, network: NetworkService = .shared) {
+    init(baseURL: String, token: String? = nil, network: NetworkService = .shared) {
         self.baseURL = baseURL
+        self.token = token
         self.network = network
     }
 
@@ -61,6 +63,7 @@ final class DownloadQueueViewModel: ObservableObject {
                     expectedSHA: item.sha256,
                     expectedSize: item.size,
                     to: file,
+                    token: token,
                     onProgress: { [weak self] progress in
                         Task { @MainActor in
                             guard let self, self.items[index].id == progress.resourceID else { return }

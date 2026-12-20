@@ -47,20 +47,24 @@ struct PhotoViewerItem: Identifiable {
 @MainActor
 final class ViewerViewModelStore: ObservableObject {
     private let baseURL: String
+    private let token: String?
     private var vms: [String: DetailViewModel] = [:]
     private var order: [String] = []
 
-    init(baseURL: String) { self.baseURL = baseURL }
+    init(baseURL: String, token: String? = nil) {
+        self.baseURL = baseURL
+        self.token = token
+    }
 
     func vm(for item: PhotoViewerItem) -> DetailViewModel {
         if let existing = vms[item.id] { return existing }
         let created: DetailViewModel
         if let assetID = item.assetID {
-            created = DetailViewModel(assetID: assetID, baseURL: baseURL)
+            created = DetailViewModel(assetID: assetID, baseURL: baseURL, token: token)
         } else if let local = item.localPhoto {
-            created = DetailViewModel(local: local, baseURL: baseURL)
+            created = DetailViewModel(local: local, baseURL: baseURL, token: token)
         } else {
-            created = DetailViewModel(assetID: "", baseURL: baseURL)
+            created = DetailViewModel(assetID: "", baseURL: baseURL, token: token)
         }
         vms[item.id] = created
         order.append(item.id)
@@ -88,6 +92,7 @@ final class ViewerViewModelStore: ObservableObject {
 /// 点一下图片 → 隐藏全部工具条、黑底沉浸；再点一下 → 恢复工具条。
 struct PhotoDetailPager: View {
     let baseURL: String
+    let token: String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var items: [PhotoViewerItem]
@@ -105,16 +110,17 @@ struct PhotoDetailPager: View {
     @StateObject private var downloadVM: DownloadQueueViewModel
 
     @MainActor
-    init(items: [PhotoViewerItem], initialID: String, baseURL: String) {
+    init(items: [PhotoViewerItem], initialID: String, baseURL: String, token: String? = nil) {
         // 去重并保持原有顺序（id 必须唯一）；起始页取被点中的那张。
         var seen = Set<String>()
         let resolved = items.filter { seen.insert($0.id).inserted }
         self.baseURL = baseURL
+        self.token = token
         _items = State(initialValue: resolved)
         _index = State(initialValue: max(0, resolved.firstIndex(where: { $0.id == initialID }) ?? 0))
         _favorites = State(initialValue: Set(UserDefaults.standard.stringArray(forKey: "viewer.favoriteIDs") ?? []))
-        _store = StateObject(wrappedValue: ViewerViewModelStore(baseURL: baseURL))
-        _downloadVM = StateObject(wrappedValue: DownloadQueueViewModel(baseURL: baseURL))
+        _store = StateObject(wrappedValue: ViewerViewModelStore(baseURL: baseURL, token: token))
+        _downloadVM = StateObject(wrappedValue: DownloadQueueViewModel(baseURL: baseURL, token: token))
     }
 
     private var currentItem: PhotoViewerItem? {
