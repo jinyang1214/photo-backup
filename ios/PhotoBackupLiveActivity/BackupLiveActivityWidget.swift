@@ -21,7 +21,8 @@ struct BackupLiveActivityWidget: Widget {
             let state = context.state
             let fraction = BackupLiveStyle.fraction(completed: state.completed, total: state.total)
             let tint = BackupLiveStyle.tint(for: state.phase)
-            DynamicIsland {
+            // 多语句闭包需要显式 return（dynamicIsland 闭包本身不是 result builder）。
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
                         Image(systemName: BackupLiveStyle.icon(for: state.phase))
