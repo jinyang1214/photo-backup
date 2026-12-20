@@ -15,6 +15,8 @@ struct SettingsView: View {
     @State private var localCacheBytes: Int64 = 0
     @State private var autoBackupEnabled = AutoBackupSettings.enabled
     @State private var liveActivityEnabled = LiveActivitySettings.enabled
+    /// 最近一次实时活动创建/结束结果，用于在设备上直接确认灵动岛是否被系统接收。
+    @State private var liveActivityStatus = LiveActivityDiagnostics.lastResult
 
     var body: some View {
         NavigationStack {
@@ -33,6 +35,10 @@ struct SettingsView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .appDidBecomeActive)) { _ in
                 refreshLocalCacheSize()
+                liveActivityStatus = LiveActivityDiagnostics.lastResult
+            }
+            .onReceive(NotificationCenter.default.publisher(for: LiveActivityDiagnostics.changed)) { _ in
+                liveActivityStatus = LiveActivityDiagnostics.lastResult
             }
             .onChange(of: autoBackupEnabled) { enabled in
                 AutoBackupSettings.enabled = enabled
@@ -191,7 +197,10 @@ struct SettingsView: View {
                 .foregroundStyle(DSColor.fg2)
             Toggle("后台自动备份", isOn: $autoBackupEnabled)
             Toggle("灵动岛显示进度", isOn: $liveActivityEnabled)
-            Text("后台自动备份用系统后台任务定期补传未备份照片，遵循「仅 WiFi 上传」；灵动岛需 iOS 16.1 及以上，进度为本机实时更新，不依赖服务器推送。")
+            Text("后台自动备份用系统后台任务定期补传未备份照片，遵循「仅 WiFi 上传」；灵动岛需 iOS 16.1 及以上，进度为本机实时更新，不依赖服务器推送。若灵动岛没出现进度，请确认 系统设置 → 相册备份 → 实时活动 已允许；开启屏幕录制时灵动岛会被录屏指示器占用，属系统行为，锁屏与通知中心仍可查看。")
+                .font(.caption)
+                .foregroundStyle(DSColor.fg2)
+            Text("实时活动最近状态：\(liveActivityStatus)")
                 .font(.caption)
                 .foregroundStyle(DSColor.fg2)
             LabeledContent("原图画质", value: "原图（不可降质）")

@@ -12,21 +12,21 @@ enum LiveActivitySettings {
     }
 }
 
-@available(iOS 16.1, *)
-struct BackupLiveAttributes: ActivityAttributes {
-    struct ContentState: Codable, Hashable {
-        /// 备份中 / 已暂停 / 已完成 / 部分完成 / 失败 / 已取消
-        var phase: String
-        var completed: Int
-        var total: Int
-        /// 当前正在处理的文件与资源进度（截取短文案，避免超过 4KB 负载上限）。
-        var detail: String
-        var speed: String
-        var failed: Int
+/// 最近一次创建/结束实时活动的结果，供设置页自检（例如签名方式不支持实时活动时可直接看到原因）。
+/// 不参与备份逻辑，仅记录一条状态文案。
+enum LiveActivityDiagnostics {
+    static let resultKey = "backup.liveActivity.lastResult"
+    static let changed = Notification.Name("babe.liveActivity.statusChanged")
+    /// 提示文案里的固定前缀：最近状态。
+    static var lastResult: String {
+        UserDefaults.standard.string(forKey: resultKey) ?? "尚未开始"
     }
 
-    /// 写入目标：家中备机 / 公司主机 / 双写。
-    var target: String
+    @MainActor
+    static func record(_ text: String) {
+        UserDefaults.standard.set(text, forKey: resultKey)
+        NotificationCenter.default.post(name: changed, object: nil)
+    }
 }
 
 /// 真正调用 ActivityKit 的实现，整体限制在 iOS 16.1+。
@@ -49,9 +49,11 @@ private enum BackupLiveActivityController {
                 attributes: attributes, contentState: state, pushType: nil
             )
             lastUpdate = Date()
+            LiveActivityDiagnostics.record("已创建，系统已接收（\(activity?.id.prefix(8) ?? "")）")
         } catch {
             // 用户关闭实时活动、系统限制等：静默降级，不影响备份本身。
             activity = nil
+            LiveActivityDiagnostics.record("系统拒绝：\(error.localizedDescription)")
         }
     }
 
@@ -90,6 +92,7 @@ private enum BackupLiveActivityController {
         Task { await activity.end(using: state, dismissalPolicy: .immediate) }
         Self.activity = nil
         lastUpdate = .distantPast
+        LiveActivityDiagnostics.record("已结束：\(phase)")
     }
 }
 
@@ -97,9 +100,14 @@ private enum BackupLiveActivityController {
 @MainActor
 enum BackupLiveBridge {
     static func start(total: Int, target: String) {
-        guard LiveActivitySettings.enabled else { return }
+        guard LiveActivitySettings.enabled else {
+            LiveActivityDiagnostics.record("开关已关闭")
+            return
+        }
         if #available(iOS 16.1, *) {
             BackupLiveActivityController.start(total: total, target: target)
+        } else {
+            LiveActivityDiagnostics.record("系统版本低于 iOS 16.1，不支持实时活动")
         }
     }
 

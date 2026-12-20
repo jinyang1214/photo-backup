@@ -61,7 +61,26 @@
 		A1C100000000000000000003 /* SimilarPhotosView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C1000000000000000000A3 /* SimilarPhotosView.swift */; };
 		A1C100000000000000000004 /* BackupLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C1000000000000000000A4 /* BackupLiveActivity.swift */; };
 		A1C100000000000000000005 /* BackgroundBackupScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C1000000000000000000A5 /* BackgroundBackupScheduler.swift */; };
+		B2A1000000000000000000B1 /* BackupLiveAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A1000000000000000000F1 /* BackupLiveAttributes.swift */; };
+		B2A1000000000000000000B2 /* BackupLiveAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A1000000000000000000F1 /* BackupLiveAttributes.swift */; };
+		B2A1000000000000000000B3 /* BackupLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A1000000000000000000F2 /* BackupLiveActivityWidget.swift */; };
+		B2A1000000000000000000B4 /* DSColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF28781F28DAB1E12579CA01 /* DSColor.swift */; };
+		B2A1000000000000000000B5 /* BaBeLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B2A1000000000000000000F4 /* BaBeLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		/* End PBXBuildFile section */
+
+		/* Begin PBXCopyFilesBuildPhase section */
+		B2A1000000000000000000C4 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B2A1000000000000000000B5 /* BaBeLiveActivity.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		/* End PBXCopyFilesBuildPhase section */
 
 		/* Begin PBXFileReference section */
 		27A64AF750967761798B565E /* TransferHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/TransferHistoryStore.swift; sourceTree = "<group>"; };
@@ -120,6 +139,10 @@
 		A1C1000000000000000000A3 /* SimilarPhotosView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/SimilarPhotosView.swift; sourceTree = "<group>"; };
 		A1C1000000000000000000A4 /* BackupLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BackupLiveActivity.swift; sourceTree = "<group>"; };
 		A1C1000000000000000000A5 /* BackgroundBackupScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BackgroundBackupScheduler.swift; sourceTree = "<group>"; };
+		B2A1000000000000000000F1 /* BackupLiveAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/BackupLiveAttributes.swift; sourceTree = "<group>"; };
+		B2A1000000000000000000F2 /* BackupLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupLiveActivityWidget.swift; sourceTree = "<group>"; };
+		B2A1000000000000000000F3 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B2A1000000000000000000F4 /* BaBeLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BaBeLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		/* End PBXFileReference section */
 
 		/* Begin PBXFrameworksBuildPhase section */
@@ -137,6 +160,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B2A1000000000000000000C2 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		/* End PBXFrameworksBuildPhase section */
 
 		/* Begin PBXContainerItemProxy section */
@@ -147,6 +177,13 @@
 			remoteGlobalIDString = 9D0D8F0019B9AC4D4809CB3F;
 			remoteInfo = BaBe;
 		};
+		B2A1000000000000000000E1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 244210E48437B6556980A702 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B2A1000000000000000000D1;
+			remoteInfo = BaBeLiveActivity;
+		};
 		/* End PBXContainerItemProxy section */
 
 		/* Begin PBXTargetDependency section */
@@ -154,6 +191,11 @@
 			isa = PBXTargetDependency;
 			target = 9D0D8F0019B9AC4D4809CB3F /* BaBe */;
 			targetProxy = 5597728B36ADE8DC89C53ED2 /* PBXContainerItemProxy */;
+		};
+		B2A1000000000000000000E2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B2A1000000000000000000D1 /* BaBeLiveActivity */;
+			targetProxy = B2A1000000000000000000E1 /* PBXContainerItemProxy */;
 		};
 		/* End PBXTargetDependency section */
 
@@ -163,6 +205,7 @@
 			children = (
 				79F53C14AD822858C2024F2E /* PhotoBackupApp */,
 				210A2F395737053F89623DDB /* BaBeTests */,
+				B2A1000000000000000000A1 /* PhotoBackupLiveActivity */,
 				790D92D7546564BD63D7CABE /* Products */,
 			);
 			sourceTree = "<group>";
@@ -172,6 +215,7 @@
 			children = (
 				52EA598728E0DBD00BBFCF24 /* BaBe.app */,
 				2A1D4B575CE07EC22E1F85D5 /* BaBeTests.xctest */,
+				B2A1000000000000000000F4 /* BaBeLiveActivity.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -226,6 +270,7 @@
 				A1C1000000000000000000A3 /* SimilarPhotosView.swift */,
 				A1C1000000000000000000A4 /* BackupLiveActivity.swift */,
 				A1C1000000000000000000A5 /* BackgroundBackupScheduler.swift */,
+				B2A1000000000000000000F1 /* BackupLiveAttributes.swift */,
 				9086EB4FABCDA7AC931040E5 /* Assets.xcassets */,
 			);
 			path = PhotoBackupApp;
@@ -244,6 +289,15 @@
 			path = PhotoBackupTests;
 			sourceTree = "<group>";
 		};
+		B2A1000000000000000000A1 /* PhotoBackupLiveActivity */ = {
+			isa = PBXGroup;
+			children = (
+				B2A1000000000000000000F2 /* BackupLiveActivityWidget.swift */,
+				B2A1000000000000000000F3 /* Info.plist */,
+			);
+			path = PhotoBackupLiveActivity;
+			sourceTree = "<group>";
+		};
 		/* End PBXGroup section */
 
 		/* Begin PBXNativeTarget section */
@@ -254,10 +308,12 @@
 				A6C7E89B26AB00B5AA0B2C94 /* Sources */,
 				1A0C54F72146EFF1C9C05BBC /* Frameworks */,
 				5C09829914B2815A0C166953 /* Resources */,
+				B2A1000000000000000000C4 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				B2A1000000000000000000E2 /* PBXTargetDependency */,
 			);
 			name = BaBe;
 			productName = BaBe;
@@ -280,6 +336,23 @@
 			productName = BaBeTests;
 			productReference = 2A1D4B575CE07EC22E1F85D5 /* BaBeTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		B2A1000000000000000000D1 /* BaBeLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2A1000000000000000000D4 /* Build configuration list for PBXNativeTarget "BaBeLiveActivity" */;
+			buildPhases = (
+				B2A1000000000000000000C1 /* Sources */,
+				B2A1000000000000000000C2 /* Frameworks */,
+				B2A1000000000000000000C3 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BaBeLiveActivity;
+			productName = BaBeLiveActivity;
+			productReference = B2A1000000000000000000F4 /* BaBeLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 		/* End PBXNativeTarget section */
 
@@ -305,6 +378,7 @@
 			targets = (
 				9D0D8F0019B9AC4D4809CB3F /* BaBe */,
 				97B2FCB547A0CAD6AC27A5BA /* BaBeTests */,
+				B2A1000000000000000000D1 /* BaBeLiveActivity */,
 			);
 		};
 		/* End PBXProject section */
@@ -315,6 +389,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				98D16AF98EEA6153409E3073 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2A1000000000000000000C3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -372,6 +453,17 @@
 				A1C100000000000000000003 /* SimilarPhotosView.swift in Sources */,
 				A1C100000000000000000004 /* BackupLiveActivity.swift in Sources */,
 				A1C100000000000000000005 /* BackgroundBackupScheduler.swift in Sources */,
+				B2A1000000000000000000B1 /* BackupLiveAttributes.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B2A1000000000000000000C1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B2A1000000000000000000B2 /* BackupLiveAttributes.swift in Sources */,
+				B2A1000000000000000000B3 /* BackupLiveActivityWidget.swift in Sources */,
+				B2A1000000000000000000B4 /* DSColor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -481,6 +573,54 @@
 			};
 			name = Release;
 		};
+		B2A1000000000000000000D2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 28;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PhotoBackupLiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.8.5;
+				PRODUCT_BUNDLE_IDENTIFIER = com.personal.photobackup.LiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		B2A1000000000000000000D3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 28;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PhotoBackupLiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.8.5;
+				PRODUCT_BUNDLE_IDENTIFIER = com.personal.photobackup.LiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 		/* End XCBuildConfiguration section */
 
 		/* Begin XCConfigurationList section */
@@ -507,6 +647,15 @@
 			buildConfigurations = (
 				A11F0914B53B4D501FB938D2 /* Debug */,
 				AC4EB1C2FBFC3F595C9753C3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2A1000000000000000000D4 /* Build configuration list for PBXNativeTarget "BaBeLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2A1000000000000000000D2 /* Debug */,
+				B2A1000000000000000000D3 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
