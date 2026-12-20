@@ -195,7 +195,16 @@ struct TimelineView: View {
                     ) {
                         ForEach(section.months) { month in
                             NavigationLink(value: month) {
-                                MonthCard(month: month, side: side)
+                                MonthCard(
+                                    month: month,
+                                    side: side,
+                                    remoteThumbnail: month.isLocal ? nil : {
+                                        guard let assetID = month.coverAssetID else { return nil }
+                                        return await CloudThumbnailLoader.shared.thumbnail(
+                                            assetID: assetID, baseURL: app.baseURL, token: app.activeToken
+                                        )
+                                    }
+                                )
                             }
                             .buttonStyle(.plain)
                             .frame(width: side, height: side)
@@ -233,11 +242,27 @@ struct TimelineView: View {
         }
     }
 
+    /// 首页相簿封面的云端缩略图兜底：本机原片已删时按 localIdentifier 找到云资产并从云端取缩略图。
+    private func cloudCover(for identifier: String) -> (@MainActor () async -> UIImage?)? {
+        guard let assetID = app.assets.first(where: { $0.localIdentifier == identifier })?.id else {
+            return nil
+        }
+        return {
+            await CloudThumbnailLoader.shared.thumbnail(
+                assetID: assetID, baseURL: app.baseURL, token: app.activeToken
+            )
+        }
+    }
+
     private func albumRow(title: String, count: Int, coverIdentifiers: [String]) -> some View {
         HStack(spacing: 12) {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(44), spacing: 2), count: 3), spacing: 2) {
                 ForEach(coverIdentifiers.prefix(9), id: \.self) { identifier in
-                    AlbumCoverTile(localIdentifier: identifier, size: 44)
+                    AlbumCoverTile(
+                        localIdentifier: identifier,
+                        size: 44,
+                        remoteThumbnail: cloudCover(for: identifier)
+                    )
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -292,7 +317,8 @@ struct TimelineView: View {
             let newest = list.max { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
             return PhotoMonthGroup(
                 year: key / 100, month: key % 100, isLocal: false,
-                count: list.count, coverIdentifier: newest?.localIdentifier
+                count: list.count, coverIdentifier: newest?.localIdentifier,
+                coverAssetID: newest?.id
             )
         }
     }
@@ -395,6 +421,8 @@ struct PhotoMonthGroup: Identifiable, Hashable {
     let isLocal: Bool
     let count: Int
     let coverIdentifier: String?
+    /// 云空间月份卡片封面兜底：对应资产 id（本机原片已删时从云端拉缩略图）。
+    var coverAssetID: String? = nil
 
     var id: String { "\(isLocal ? "local" : "cloud")-\(year)-\(month)" }
 
@@ -457,6 +485,8 @@ struct LocalAlbum: Identifiable, Hashable {
 struct MonthCard: View {
     let month: PhotoMonthGroup
     let side: CGFloat
+    /// 本机封面取不到时的云端缩略图兜底。
+    var remoteThumbnail: (@MainActor () async -> UIImage?)? = nil
     @State private var cover: UIImage?
 
     var body: some View {
@@ -492,12 +522,20 @@ struct MonthCard: View {
 
     @MainActor
     private func loadCover() async {
-        guard cover == nil, let identifier = month.coverIdentifier else { return }
+        guard cover == nil else { return }
         // 目标尺寸取方形（1200px，足够 @3x 屏幕），且请求模式 aspectFill → 系统按居中裁切返回正方形缩略图。
-        cover = await ThumbnailLoader.load(
-            localIdentifier: identifier,
-            target: CGSize(width: 1200, height: 1200)
-        )
+        if let identifier = month.coverIdentifier,
+           let local = await ThumbnailLoader.load(
+               localIdentifier: identifier,
+               target: CGSize(width: 1200, height: 1200)
+           ) {
+            cover = local
+            return
+        }
+        // 本机原片已删除/取不到：回退从当前云端下载原图生成的缩略图。
+        if let remoteThumbnail, let image = await remoteThumbnail() {
+            cover = image
+        }
     }
 }
 

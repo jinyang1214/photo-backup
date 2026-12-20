@@ -38,7 +38,13 @@ struct CloudAssetGrid: View {
                                 side: side,
                                 selectionMode: selection.isSelecting,
                                 isSelected: selection.selectedIDs.contains(asset.id),
-                                onLongPress: { selection.enter(with: asset.id) }
+                                onLongPress: { selection.enter(with: asset.id) },
+                                remoteThumbnail: {
+                                    // 本机原片已删/取不到时，从当前云端下载原图生成缩略图（内存+磁盘缓存）。
+                                    await CloudThumbnailLoader.shared.thumbnail(
+                                        assetID: asset.id, baseURL: app.baseURL, token: app.activeToken
+                                    )
+                                }
                             ) {
                                 if selection.isSelecting {
                                     selection.toggle(asset.id)

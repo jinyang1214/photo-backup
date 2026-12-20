@@ -232,11 +232,16 @@ struct SettingsView: View {
         let tmp = fm.temporaryDirectory
         try? fm.removeItem(at: tmp.appendingPathComponent("photo-export", isDirectory: true))
         if let contents = try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
-            for url in contents where url.lastPathComponent.hasPrefix("cloud-preview-") {
-                try? fm.removeItem(at: url)
+            for url in contents {
+                let name = url.lastPathComponent
+                if name.hasPrefix("cloud-preview-") || name.hasPrefix("cloud-thumb-") {
+                    try? fm.removeItem(at: url)
+                }
             }
         }
         URLCache.shared.removeAllCachedResponses()
+        // 同时清掉云端缩略图的内存缓存（磁盘缓存在下面 Caches 清理中一并删除）。
+        Task { await CloudThumbnailLoader.shared.removeAllMemory() }
         if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first,
            let contents = try? fm.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil) {
             for url in contents {

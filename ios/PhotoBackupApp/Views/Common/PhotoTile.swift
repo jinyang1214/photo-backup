@@ -39,6 +39,8 @@ struct PhotoTile: View {
     var isSelected: Bool = false
     /// 长按进入多选（0.4s）；未配置时无长按行为。
     var onLongPress: (() -> Void)? = nil
+    /// 本机原片已删/取不到时的云端缩略图兜底（从当前活动云端下载原图并生成缩略图，带缓存）。
+    var remoteThumbnail: (@MainActor () async -> UIImage?)? = nil
     let onTap: () -> Void
     @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 16
 
@@ -118,15 +120,21 @@ struct PhotoTile: View {
         return "\(date) 的\(kind)，\(state.label)"
     }
 
-    /// 仅显示用途：PHImageManager 提供缓存后的缩略图，不参与任何上传/还原链路。
+    /// 仅显示用途：先取本机相册缩略图；本机原片已删除/不可用时回退云端缩略图。
+    /// PHImageManager 与云端下载均不参与任何上传/还原链路。
     @MainActor
     private func loadThumbnail() async {
-        guard thumbnail == nil, let id = asset.localIdentifier else { return }
+        guard thumbnail == nil else { return }
         // 目标尺寸按格子边长 × 屏倍率取方形（像素），aspectFill → 系统居中裁切成 1:1。
         let px = ceil(side * UIScreen.main.scale)
-        if let image = await ThumbnailLoader.load(
-            localIdentifier: id, target: CGSize(width: px, height: px)
-        ) {
+        if let id = asset.localIdentifier,
+           let image = await ThumbnailLoader.load(
+               localIdentifier: id, target: CGSize(width: px, height: px)
+           ) {
+            thumbnail = image
+            return
+        }
+        if let remoteThumbnail, let image = await remoteThumbnail() {
             thumbnail = image
         }
     }

@@ -171,6 +171,8 @@ struct PhotoDetailPager: View {
                         index: index,
                         vm: vm,
                         store: store,
+                        baseURL: baseURL,
+                        token: token,
                         isLivePlaying: $isLivePlaying,
                         isVideoPlaying: $isVideoPlaying,
                         showsInfo: $showsInfo,
@@ -330,6 +332,8 @@ private struct ViewerChrome: View {
     let index: Int
     @ObservedObject var vm: DetailViewModel
     let store: ViewerViewModelStore
+    let baseURL: String
+    let token: String?
     @Binding var isLivePlaying: Bool
     @Binding var isVideoPlaying: Bool
     @Binding var showsInfo: Bool
@@ -595,7 +599,7 @@ private struct ViewerChrome: View {
                 LazyHStack(spacing: 3) {
                     ForEach(items) { candidate in
                         let selected = candidate.id == item.id
-                        FilmstripThumb(item: candidate, isSelected: selected, store: store)
+                        FilmstripThumb(item: candidate, isSelected: selected, store: store, baseURL: baseURL, token: token)
                             .padding(.horizontal, selected ? 13 : 0)
                             .id(candidate.id)
                             .onTapGesture { onSelect(candidate.id) }
@@ -753,7 +757,10 @@ private struct FilmstripThumb: View {
     let item: PhotoViewerItem
     let isSelected: Bool
     let store: ViewerViewModelStore
+    let baseURL: String
+    let token: String?
     @State private var image: UIImage?
+    @State private var remoteImage: UIImage?
 
     var body: some View {
         Group {
@@ -764,6 +771,10 @@ private struct FilmstripThumb: View {
             } else if let remote = store.existingPreviewImage(for: item) {
                 // 本机原片已删除的云端照片：复用当前/相邻页从云端下载的预览，不再显示空白格。
                 Image(uiImage: remote)
+                    .resizable()
+                    .scaledToFill()
+            } else if let remoteImage {
+                Image(uiImage: remoteImage)
                     .resizable()
                     .scaledToFill()
             } else {
@@ -784,12 +795,19 @@ private struct FilmstripThumb: View {
 
     @MainActor
     private func load() async {
-        guard image == nil, let localID = item.localPhoto?.id else { return }
-        image = await ThumbnailLoader.load(
-            localIdentifier: localID,
-            target: CGSize(width: 160, height: 160),
-            contentMode: .aspectFill
-        )
+        if image == nil, let localID = item.localPhoto?.id {
+            image = await ThumbnailLoader.load(
+                localIdentifier: localID,
+                target: CGSize(width: 160, height: 160),
+                contentMode: .aspectFill
+            )
+        }
+        // 本机原片已删：取云端缩略图（缓存）填充胶片条，不再留空白格。
+        if image == nil, let assetID = item.assetID {
+            remoteImage = await CloudThumbnailLoader.shared.thumbnail(
+                assetID: assetID, baseURL: baseURL, token: token
+            )
+        }
     }
 }
 

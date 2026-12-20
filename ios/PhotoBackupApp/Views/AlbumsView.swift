@@ -91,12 +91,28 @@ struct AlbumsView: View {
         .contentShape(Rectangle())
     }
 
-    /// 九宫格封面：最多 9 张真实缩略图，由本机 PHAsset 取（仅显示用途）。
+    /// 九宫格封面：最多 9 张真实缩略图；本机原片已删时回退云端缩略图（仅显示用途）。
     private func coverGrid(_ identifiers: [String]) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(thumb), spacing: 2), count: 3), spacing: 2) {
             ForEach(identifiers.prefix(9), id: \.self) { identifier in
-                AlbumCoverTile(localIdentifier: identifier, size: thumb)
+                AlbumCoverTile(
+                    localIdentifier: identifier,
+                    size: thumb,
+                    remoteThumbnail: remoteCover(for: identifier)
+                )
             }
+        }
+    }
+
+    /// 用 localIdentifier 在当前云空间资产里找到 assetID，提供云端缩略图兜底。
+    private func remoteCover(for identifier: String) -> (@MainActor () async -> UIImage?)? {
+        guard let assetID = app.assets.first(where: { $0.localIdentifier == identifier })?.id else {
+            return nil
+        }
+        return {
+            await CloudThumbnailLoader.shared.thumbnail(
+                assetID: assetID, baseURL: app.baseURL, token: app.activeToken
+            )
         }
     }
 }
@@ -106,6 +122,8 @@ struct AlbumsView: View {
 struct AlbumCoverTile: View {
     let localIdentifier: String
     let size: CGFloat
+    /// 本机原片已删/取不到时的云端缩略图兜底。
+    var remoteThumbnail: (@MainActor () async -> UIImage?)? = nil
     @State private var thumbnail: UIImage?
 
     var body: some View {
@@ -127,10 +145,17 @@ struct AlbumCoverTile: View {
     @MainActor
     private func load() async {
         guard thumbnail == nil else { return }
-        thumbnail = await ThumbnailLoader.load(
+        let px = max(160, ceil(size * UIScreen.main.scale))
+        if let image = await ThumbnailLoader.load(
             localIdentifier: localIdentifier,
-            target: CGSize(width: 120, height: 120)
-        )
+            target: CGSize(width: px, height: px)
+        ) {
+            thumbnail = image
+            return
+        }
+        if let remoteThumbnail, let image = await remoteThumbnail() {
+            thumbnail = image
+        }
     }
 }
 
