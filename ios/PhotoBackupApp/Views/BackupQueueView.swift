@@ -72,7 +72,8 @@ struct BackupQueueView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if app.backup.isRunning {
-                TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                // 显式写 SwiftUI.TimelineView：项目里的首页视图也叫 TimelineView，避免同名解析到 AppState 参数。
+                SwiftUI.TimelineView(.periodic(from: Date(), by: 1.0)) { context in
                     let speed = app.backup.currentSpeed(at: context.date)
                     HStack(spacing: 6) {
                         Image(systemName: "speedometer")
