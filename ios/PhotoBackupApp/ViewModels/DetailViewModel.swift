@@ -154,6 +154,15 @@ final class DetailViewModel: ObservableObject {
         )
     }
 
+    /// 全屏页的滑动层盖住了 VideoPlayer 原生控制条：播放/暂停统一由底部按钮控制。
+    func playVideoPreview() {
+        videoPlayer?.play()
+    }
+
+    func pauseVideoPlayback() {
+        videoPlayer?.pause()
+    }
+
     func retry(resource: Resource) async {
         // 重试入口：重新登记资源（tus 会话由 TransferService 重建），此处仅占位触发刷新。
         // 真正的重试由 BackupCoordinator 针对该资产重新导出并上传，避免重复实现零丢失链路。
