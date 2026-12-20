@@ -14,8 +14,21 @@ final class TransferService {
     private static let lanChunkSize: Int64 = 512 * 1024
     private static let relayChunkSize: Int64 = 32 * 1024
 
+    /// 纯函数判断 LAN 地址（不复用 AuthService.isLANAddress——那是 @MainActor 隔离的静态方法，
+    /// 无法在同步非隔离上下文调用）。规则与 AuthService 一致：RFC1918 私有段 / .local 主机名。
+    private static func isLANAddress(_ raw: String) -> Bool {
+        guard let host = URL(string: raw)?.host?.lowercased() else { return false }
+        if host.hasSuffix(".local") { return true }
+        let parts = host.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4 else { return false }
+        if parts[0] == 10 { return true }
+        if parts[0] == 192 && parts[1] == 168 { return true }
+        if parts[0] == 172 && (16...31).contains(parts[1]) { return true }
+        return false
+    }
+
     private func chunkSize(for baseURL: String) -> Int64 {
-        AuthService.isLANAddress(baseURL) ? Self.lanChunkSize : Self.relayChunkSize
+        Self.isLANAddress(baseURL) ? Self.lanChunkSize : Self.relayChunkSize
     }
 
     init(network: NetworkService = .shared) {
