@@ -21,6 +21,8 @@ final class TransferService {
         let resourceCount: Int
         let offset: Int64
         let total: Int64
+        /// 本次回调新写入服务端的字节数；去重跳过/对齐偏移时为 0（用于计算真实上传速度）。
+        let deltaBytes: Int64
         var fraction: Double { total > 0 ? Double(offset) / Double(total) : 0 }
     }
 
@@ -91,7 +93,7 @@ final class TransferService {
             if result.dedup && result.resource.status == .ready {
                 onProgress(UploadProgress(
                     resourceIndex: index + 1, resourceCount: total,
-                    offset: resource.size, total: resource.size
+                    offset: resource.size, total: resource.size, deltaBytes: 0
                 ))
                 continue
             }
@@ -154,6 +156,7 @@ final class TransferService {
             guard let chunk = try handle.read(upToCount: length), !chunk.isEmpty else {
                 throw TransferError.checksumUnavailable
             }
+            var transferred: Int64 = 0
 
             do {
                 let (_, response) = try await network.tusRequest(
@@ -172,6 +175,7 @@ final class TransferService {
                     guard let newOffset = Int64(response.value(forHTTPHeaderField: "Upload-Offset") ?? "") else {
                         throw TransferError.offsetMismatch
                     }
+                    transferred = max(0, newOffset - offset)
                     offset = newOffset
                     consecutiveFailures = 0
                 case 409:
@@ -201,7 +205,7 @@ final class TransferService {
 
             onProgress(UploadProgress(
                 resourceIndex: resourceIndex, resourceCount: resourceCount,
-                offset: offset, total: size
+                offset: offset, total: size, deltaBytes: transferred
             ))
         }
     }

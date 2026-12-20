@@ -71,6 +71,32 @@ struct BackupQueueView: View {
                     .foregroundStyle(DSColor.accent)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if app.backup.isRunning {
+                TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                    let speed = app.backup.currentSpeed(at: context.date)
+                    HStack(spacing: 6) {
+                        Image(systemName: "speedometer")
+                            .font(.system(size: 13))
+                            .foregroundStyle(DSColor.accent)
+                        if app.backup.isPaused {
+                            Text("已暂停")
+                                .foregroundStyle(DSColor.fg2)
+                        } else if speed > 0 {
+                            Text("当前速度 \(formattedSpeed(speed))")
+                                .foregroundStyle(DSColor.fg)
+                        } else {
+                            Text("正在准备原图 / 等待传输…")
+                                .foregroundStyle(DSColor.fg2)
+                        }
+                        Spacer(minLength: 0)
+                        Text("本次已传 \(formattedSize(app.backup.sessionBytes))")
+                            .foregroundStyle(DSColor.fg2)
+                    }
+                    .font(.system(.caption, design: .monospaced))
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             if let err = app.backup.lastError {
                 Text(err)
                     .font(.caption)
@@ -236,8 +262,18 @@ struct BackupQueueView: View {
     }
 
     private func formattedSize(_ bytes: Int64) -> String {
+        if bytes <= 0 { return "0 B" }
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         return formatter.string(fromByteCount: bytes)
+    }
+
+    /// 速度显示：小于 1KB/s 用 B/s，其余沿用文件大小格式并加 /s（如 1.2 MB/s）。
+    private func formattedSpeed(_ bytesPerSecond: Double) -> String {
+        let value = max(0, bytesPerSecond)
+        if value < 1024 {
+            return String(format: "%.0f B/s", value)
+        }
+        return formattedSize(Int64(value)) + "/s"
     }
 }

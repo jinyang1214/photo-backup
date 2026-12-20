@@ -16,10 +16,17 @@ final class BackupCoordinator: ObservableObject {
     @Published private(set) var backupCloudOnline = false
     /// 本次运行备机写入失败次数（主机成功但备机失败时 >0，可再点备份补齐）。
     @Published private(set) var backupFailures = 0
+    /// 本次运行实际上传成功的字节数（去重跳过的不计）；配合速度显示「本次已传」。
+    @Published private(set) var sessionBytes: Int64 = 0
+    /// 最近平滑出的上传速度（字节/秒）；仅在实际写入字节的回调里更新。
+    @Published private(set) var speedBytesPerSecond: Double = 0
+    @Published private(set) var lastByteAt: Date?
 
     private var paused = false
     private let pauseFlag = PauseFlag()
     private var task: Task<Void, Never>?
+    private var speedWindowStart: Date?
+    private var speedWindowBytes: Int64 = 0
 
     private let auth: AuthService
     private let photos: PhotosService
@@ -41,6 +48,11 @@ final class BackupCoordinator: ObservableObject {
         total = assets.count
         lastError = nil
         backupFailures = 0
+        sessionBytes = 0
+        speedBytesPerSecond = 0
+        lastByteAt = nil
+        speedWindowStart = nil
+        speedWindowBytes = 0
 
         task = Task { [weak self] in
             guard let self else { return }
@@ -90,6 +102,7 @@ final class BackupCoordinator: ObservableObject {
                             token: backupToken
                         ) { [weak self] progress in
                             Task { @MainActor in
+                                self?.noteTransferred(progress.deltaBytes)
                                 self?.currentName = "备机 资源 \(progress.resourceIndex)/\(progress.resourceCount) · \(Int(progress.fraction * 100))%"
                             }
                         } shouldPause: { [weak flag = self.pauseFlag] in
@@ -104,6 +117,7 @@ final class BackupCoordinator: ObservableObject {
                             exported: exported
                         ) { [weak self] progress in
                             Task { @MainActor in
+                                self?.noteTransferred(progress.deltaBytes)
                                 self?.currentName = "主机 资源 \(progress.resourceIndex)/\(progress.resourceCount) · \(Int(progress.fraction * 100))%"
                             }
                         } shouldPause: { [weak flag = self.pauseFlag] in
@@ -121,6 +135,7 @@ final class BackupCoordinator: ObservableObject {
                                     token: backupToken
                                 ) { [weak self] progress in
                                     Task { @MainActor in
+                                        self?.noteTransferred(progress.deltaBytes)
                                         self?.currentName = "备机 资源 \(progress.resourceIndex)/\(progress.resourceCount) · \(Int(progress.fraction * 100))%"
                                     }
                                 } shouldPause: { [weak flag = self.pauseFlag] in
@@ -161,12 +176,43 @@ final class BackupCoordinator: ObservableObject {
         paused = true
         pauseFlag.set(true)
         isPaused = true
+        speedBytesPerSecond = 0
+        speedWindowStart = nil
+        speedWindowBytes = 0
     }
 
     func resume() {
         paused = false
         pauseFlag.set(false)
         isPaused = false
+        speedBytesPerSecond = 0
+        speedWindowStart = nil
+        speedWindowBytes = 0
+    }
+
+    /// 记录一次实际写入字节数并更新滑动平均速度（约每 0.5 秒结算一次，并做平滑）。
+    private func noteTransferred(_ delta: Int64) {
+        guard delta > 0 else { return }
+        let now = Date()
+        sessionBytes += delta
+        lastByteAt = now
+        if speedWindowStart == nil { speedWindowStart = now }
+        speedWindowBytes += delta
+        let elapsed = now.timeIntervalSince(speedWindowStart ?? now)
+        guard elapsed >= 0.5 else { return }
+        let instant = Double(speedWindowBytes) / elapsed
+        speedBytesPerSecond = speedBytesPerSecond <= 0
+            ? instant
+            : speedBytesPerSecond * 0.4 + instant * 0.6
+        speedWindowStart = now
+        speedWindowBytes = 0
+    }
+
+    /// 当前上传速度（字节/秒）：暂停、或超过 2.5 秒没有任何字节写入（例如正在从 iCloud 导出原图）时显示为 0。
+    func currentSpeed(at date: Date = Date()) -> Double {
+        guard isRunning, !isPaused else { return 0 }
+        guard let lastByteAt, date.timeIntervalSince(lastByteAt) <= 2.5 else { return 0 }
+        return speedBytesPerSecond
     }
 
     func cancel() {
@@ -179,6 +225,10 @@ final class BackupCoordinator: ObservableObject {
         isRunning = false
         isPaused = false
         currentName = ""
+        speedBytesPerSecond = 0
+        lastByteAt = nil
+        speedWindowStart = nil
+        speedWindowBytes = 0
     }
 
     private func tempDirectory() -> URL {
