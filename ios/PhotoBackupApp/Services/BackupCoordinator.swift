@@ -27,6 +27,9 @@ final class BackupCoordinator: ObservableObject {
     private var task: Task<Void, Never>?
     private var speedWindowStart: Date?
     private var speedWindowBytes: Int64 = 0
+    /// 本次运行的成功/失败张数（写入备份记录）。
+    private var runSucceeded = 0
+    private var runFailed = 0
 
     private let auth: AuthService
     private let photos: PhotosService
@@ -54,6 +57,9 @@ final class BackupCoordinator: ObservableObject {
         lastByteAt = nil
         speedWindowStart = nil
         speedWindowBytes = 0
+        runSucceeded = 0
+        runFailed = 0
+        let recordID = TransferHistoryStore.shared.begin(kind: .backup, total: assets.count)
 
         task = Task { [weak self] in
             guard let self else { return }
@@ -71,6 +77,11 @@ final class BackupCoordinator: ObservableObject {
             await MainActor.run { self.backupCloudOnline = backupOnline }
             if target == .backupOnly && !backupOnline {
                 self.lastError = "备机（家中电脑）不可达：当前为「仅传备机」模式，请确认家中电脑已启动、手机与它连接同一 Wi-Fi"
+                TransferHistoryStore.shared.finish(
+                    recordID, status: .failed,
+                    completed: 0, succeeded: 0, failed: assets.count, bytes: 0,
+                    detail: self.lastError
+                )
                 self.finish()
                 return
             }
@@ -87,6 +98,7 @@ final class BackupCoordinator: ObservableObject {
                 await MainActor.run {
                     self.currentName = target == .backupOnly ? "备机 准备原图…" : "主机 准备原图…"
                 }
+                var didFail = false
                 do {
                     let exported = try await PhotoExporter.export(asset: asset, into: dir)
                     // 每张导出完成后立即删除本机临时原片（无论成功/失败/取消），避免临时缓存越积越大。
@@ -161,12 +173,44 @@ final class BackupCoordinator: ObservableObject {
                 } catch is CancellationError {
                     break
                 } catch {
+                    didFail = true
                     self.lastError = error.localizedDescription
                 }
                 await MainActor.run {
                     self.completed = index + 1
+                    if didFail { self.runFailed += 1 } else { self.runSucceeded += 1 }
+                    TransferHistoryStore.shared.update(
+                        recordID,
+                        completed: self.completed,
+                        succeeded: self.runSucceeded,
+                        failed: self.runFailed,
+                        bytes: self.sessionBytes
+                    )
                 }
             }
+            let wasCancelled = Task.isCancelled
+            let finalStatus: TransferRecord.Status
+            if wasCancelled {
+                finalStatus = .cancelled
+            } else if self.runFailed == 0 {
+                finalStatus = .completed
+            } else if self.runSucceeded > 0 {
+                finalStatus = .partial
+            } else {
+                finalStatus = .failed
+            }
+            let finalDetail: String? = wasCancelled
+                ? "已停止备份"
+                : (self.runFailed > 0 ? self.lastError : nil)
+            TransferHistoryStore.shared.finish(
+                recordID,
+                status: finalStatus,
+                completed: self.completed,
+                succeeded: self.runSucceeded,
+                failed: self.runFailed,
+                bytes: self.sessionBytes,
+                detail: finalDetail
+            )
             self.finish()
         }
         return true

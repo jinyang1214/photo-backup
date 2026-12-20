@@ -6,6 +6,8 @@ struct BackupQueueView: View {
     @ObservedObject var auth: AuthService
     /// 直接观察备份编排器：isRunning/isPaused/进度/速度变化才能即时刷新按钮与文案。
     @ObservedObject var backup: BackupCoordinator
+    /// 备份 / 下载到相册的历史记录（持久化，含进行中进度）。
+    @ObservedObject var history: TransferHistoryStore
     @State private var showReport = false
 
     var body: some View {
@@ -17,7 +19,7 @@ struct BackupQueueView: View {
                     }
                     progressSection
                     controls
-                    queueSection
+                    historySection
                 }
                 .padding(16)
             }
@@ -198,39 +200,121 @@ struct BackupQueueView: View {
         }
     }
 
-    @ViewBuilder
-    private var queueSection: some View {
-        if app.assets.isEmpty {
-            StatePlaceholder(
-                symbol: "tray",
-                title: "暂无备份任务",
-                message: "回到照片页点击一键备份，原件与实况配对会一起传输。"
-            )
-        } else {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("任务队列").font(.headline).foregroundStyle(DSColor.fg)
-                ForEach(app.assets.prefix(100)) { asset in
-                    HStack(spacing: 12) {
-                        Image(systemName: "photo")
-                            .font(.system(size: 20))
-                            .foregroundStyle(DSColor.fg2)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(asset.localIdentifier ?? "照片")
-                                .font(.caption)
-                                .lineLimit(1)
-                                .foregroundStyle(DSColor.fg)
-                            Text(asset.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? "未知时间")
-                                .font(.caption2)
-                                .foregroundStyle(DSColor.meta)
-                        }
-                        Spacer()
-                        StatusBadge(state: app.state(for: asset))
+    // MARK: - 备份 / 下载记录（替代原任务队列长列表）
+
+    private var historySection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("备份 / 下载记录").font(.headline).foregroundStyle(DSColor.fg)
+            if history.records.isEmpty {
+                Text("还没有记录：点「一键备份」或从云空间「下载到相册」后会出现在这里。")
+                    .font(.caption)
+                    .foregroundStyle(DSColor.fg2)
+                    .padding(.vertical, 10)
+            } else {
+                ForEach(history.records) { record in
+                    historyRow(record)
+                    if record.id != history.records.last?.id {
+                        Divider().foregroundStyle(DSColor.borderSoft)
                     }
-                    .padding(.vertical, 8)
-                    Divider().foregroundStyle(DSColor.borderSoft)
                 }
             }
         }
+        .padding(16)
+        .background(DSColor.surface, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func historyRow(_ record: TransferRecord) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: historyIcon(record))
+                    .font(.system(size: 18))
+                    .foregroundStyle(historyColor(record))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(record.kind == .backup ? "备份" : "下载到相册")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DSColor.fg)
+                        Text(historyStatusLabel(record.status))
+                            .font(.caption)
+                            .foregroundStyle(historyColor(record))
+                    }
+                    Text(historySummary(record))
+                        .font(.caption)
+                        .foregroundStyle(DSColor.fg2)
+                        .lineLimit(2)
+                    if let detail = record.detail, !detail.isEmpty, record.status != .running {
+                        Text(detail)
+                            .font(.caption2)
+                            .foregroundStyle(record.status == .completed ? DSColor.fg2 : DSColor.danger)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 0)
+                Text(record.startedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(DSColor.meta)
+            }
+            if record.status == .running, record.total > 0 {
+                ProgressView(
+                    value: Double(min(record.completed, record.total)),
+                    total: Double(record.total)
+                )
+                .progressViewStyle(.linear)
+            }
+        }
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func historyIcon(_ record: TransferRecord) -> String {
+        if record.status == .running {
+            return record.kind == .backup ? "arrow.up.circle" : "arrow.down.circle"
+        }
+        switch record.status {
+        case .completed: return "checkmark.circle.fill"
+        case .partial: return "exclamationmark.circle.fill"
+        case .failed: return "xmark.circle.fill"
+        case .cancelled: return "stop.circle"
+        case .running: return "arrow.up.circle"
+        }
+    }
+
+    private func historyColor(_ record: TransferRecord) -> Color {
+        if record.status == .running { return DSColor.accent }
+        switch record.status {
+        case .completed: return DSColor.success
+        case .partial: return DSColor.warn
+        case .failed: return DSColor.danger
+        case .cancelled: return DSColor.fg2
+        case .running: return DSColor.accent
+        }
+    }
+
+    private func historyStatusLabel(_ status: TransferRecord.Status) -> String {
+        switch status {
+        case .running: return "进行中"
+        case .completed: return "已完成"
+        case .partial: return "部分完成"
+        case .failed: return "失败"
+        case .cancelled: return "已停止"
+        }
+    }
+
+    private func historySummary(_ record: TransferRecord) -> String {
+        let unit = record.kind == .backup ? "张" : "项"
+        var parts: [String] = []
+        if record.kind == .backup {
+            parts.append("进度 \(min(record.completed, record.total))/\(record.total) \(unit)")
+            parts.append("成功 \(record.succeeded) · 失败 \(record.failed)")
+        } else {
+            parts.append("\(min(record.completed, record.total))/\(record.total) \(unit)")
+            parts.append("成功 \(record.succeeded) · 失败 \(record.failed)")
+        }
+        if record.bytes > 0 {
+            parts.append("已传 \(formattedSize(record.bytes))")
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var reportSheet: some View {

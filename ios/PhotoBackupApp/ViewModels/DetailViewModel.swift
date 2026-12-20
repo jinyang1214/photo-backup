@@ -428,6 +428,7 @@ final class DetailViewModel: ObservableObject {
 
     func downloadOriginal() async {
         guard let cloudAssetID else { return }
+        let recordID = TransferHistoryStore.shared.begin(kind: .download, total: 1)
         isDownloading = true
         downloadMessage = nil
         do {
@@ -435,8 +436,15 @@ final class DetailViewModel: ObservableObject {
             downloadMessage = try await CloudRestoreService.restoreAsset(
                 assetID: cloudAssetID, baseURL: baseURL, token: token
             )
+            TransferHistoryStore.shared.finish(
+                recordID, status: .completed, completed: 1, succeeded: 1, failed: 0
+            )
         } catch {
             downloadMessage = error.localizedDescription
+            TransferHistoryStore.shared.finish(
+                recordID, status: .failed, completed: 1, succeeded: 0, failed: 1,
+                detail: error.localizedDescription
+            )
         }
         isDownloading = false
     }

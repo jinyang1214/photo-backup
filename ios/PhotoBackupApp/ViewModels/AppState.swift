@@ -235,6 +235,8 @@ final class AppState: ObservableObject {
 
     /// 批量下载所选云端资产并还原到 iPhone 相册（逐项下载校验后写回；单项失败不中断其余）。
     func restoreCloudAssets(_ ids: [String], onProgress: (@MainActor (Int, Int) -> Void)? = nil) async -> BatchResult {
+        guard !ids.isEmpty else { return BatchResult(succeeded: 0, failed: 0, firstError: nil) }
+        let recordID = TransferHistoryStore.shared.begin(kind: .download, total: ids.count)
         var ok = 0
         var failed = 0
         var firstError: String?
@@ -249,12 +251,19 @@ final class AppState: ObservableObject {
                 failed += 1
                 if firstError == nil { firstError = error.localizedDescription }
             }
+            TransferHistoryStore.shared.update(
+                recordID, completed: index + 1, succeeded: ok, failed: failed, detail: firstError
+            )
         }
         onProgress?(ids.count, ids.count)
         if ok > 0 {
             // 还原成功会往系统相册新增照片：刷新本机快照与视频身份。
             refreshMediaTypes()
         }
+        let status: TransferRecord.Status = failed == 0 ? .completed : (ok > 0 ? .partial : .failed)
+        TransferHistoryStore.shared.finish(
+            recordID, status: status, completed: ids.count, succeeded: ok, failed: failed, detail: firstError
+        )
         return BatchResult(succeeded: ok, failed: failed, firstError: firstError)
     }
 

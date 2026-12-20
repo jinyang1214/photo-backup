@@ -7,6 +7,7 @@
 	objects = {
 
 		/* Begin PBXBuildFile section */
+		C6F8E682B6E9E1DBD992947A /* TransferHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A64AF750967761798B565E /* TransferHistoryStore.swift */; };
 		4FC20AF6DCA60E15AB6D1AD1 /* CloudThumbnailLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1872997B4F44A133C0AFE7B0 /* CloudThumbnailLoader.swift */; };
 		0499DF1C9F96E4E349A914F8 /* CloudRestoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CD57D59219A40E56ED413D1 /* CloudRestoreService.swift */; };
 		E4585B2DD664D3F33A1056B9 /* MultiSelect.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6A9865BA26804C6F3FBA7C /* MultiSelect.swift */; };
@@ -58,6 +59,7 @@
 		/* End PBXBuildFile section */
 
 		/* Begin PBXFileReference section */
+		27A64AF750967761798B565E /* TransferHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/TransferHistoryStore.swift; sourceTree = "<group>"; };
 		1872997B4F44A133C0AFE7B0 /* CloudThumbnailLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/CloudThumbnailLoader.swift; sourceTree = "<group>"; };
 		4CD57D59219A40E56ED413D1 /* CloudRestoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/CloudRestoreService.swift; sourceTree = "<group>"; };
 		DC6A9865BA26804C6F3FBA7C /* MultiSelect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Common/MultiSelect.swift; sourceTree = "<group>"; };
@@ -205,6 +207,7 @@
 				9F9DE8F113A0EC4F121B8D6B /* SettingsView.swift */,
 				55E321D8B620026FCF7344FD /* TimelineView.swift */,
 				4CD57D59219A40E56ED413D1 /* CloudRestoreService.swift */,
+				27A64AF750967761798B565E /* TransferHistoryStore.swift */,
 				1872997B4F44A133C0AFE7B0 /* CloudThumbnailLoader.swift */,
 				DC6A9865BA26804C6F3FBA7C /* MultiSelect.swift */,
 				D83E83901C18A61E2F090D3D /* CloudAssetGrid.swift */,
@@ -345,6 +348,7 @@
 				8B9D94DCB2AAB7758AA8A40B /* SettingsView.swift in Sources */,
 				DD470E0D33BA260A77FAA21B /* TimelineView.swift in Sources */,
 				0499DF1C9F96E4E349A914F8 /* CloudRestoreService.swift in Sources */,
+				C6F8E682B6E9E1DBD992947A /* TransferHistoryStore.swift in Sources */,
 				4FC20AF6DCA60E15AB6D1AD1 /* CloudThumbnailLoader.swift in Sources */,
 				E4585B2DD664D3F33A1056B9 /* MultiSelect.swift in Sources */,
 				C98F0681DECB3CD2BAB3B86E /* CloudAssetGrid.swift in Sources */,

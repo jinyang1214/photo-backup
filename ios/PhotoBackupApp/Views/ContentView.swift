@@ -53,18 +53,16 @@ private struct RootView: View {
                 .tabItem {
                     Label("照片", systemImage: "calendar")
                 }
-            BackupQueueView(app: app, auth: app.auth, backup: app.backup)
+            BackupQueueView(
+                app: app, auth: app.auth, backup: app.backup,
+                history: TransferHistoryStore.shared
+            )
                 .tag(1)
                 .tabItem {
                     Label("备份", systemImage: "cloud.upload")
                 }
-            AlbumsView(app: app)
-                .tag(2)
-                .tabItem {
-                    Label("相簿", systemImage: "rectangle.stack")
-                }
             SettingsHost(app: app)
-                .tag(3)
+                .tag(2)
                 .tabItem {
                     Label("设置", systemImage: "gearshape")
                 }
