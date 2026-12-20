@@ -20,6 +20,7 @@ struct TimelineView: View {
     @ObservedObject var app: AppState
     @State private var space: Space = .local
     @State private var layoutMode: LayoutMode = .time
+    @State private var showCleanup = false
 
     /// 月份卡片边长：由容器实测宽度计算（GeometryReader 传入），不用 UIScreen.main.bounds。
     private static func cardSide(for width: CGFloat) -> CGFloat {
@@ -55,14 +56,24 @@ struct TimelineView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        app.startBackup()
-                    } label: {
-                        Image(systemName: "cloud.upload")
-                            .font(.system(size: 20))
+                    HStack(spacing: 4) {
+                        Button {
+                            showCleanup = true
+                        } label: {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 19))
+                        }
+                        .frame(minWidth: 40, minHeight: 44)
+                        .accessibilityLabel("清理设备")
+                        Button {
+                            app.startBackup()
+                        } label: {
+                            Image(systemName: "cloud.upload")
+                                .font(.system(size: 20))
+                        }
+                        .frame(minWidth: 40, minHeight: 44)
+                        .accessibilityLabel("一键备份所有照片")
                     }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel("一键备份所有照片")
                 }
             }
             .refreshable {
@@ -70,6 +81,9 @@ struct TimelineView: View {
                 await app.loadAssets(reset: true)
             }
             .task { await app.bootstrap() }
+            .navigationDestination(isPresented: $showCleanup) {
+                CleanupHomeView(app: app)
+            }
             .navigationDestination(for: PhotoMonthGroup.self) { month in
                 MonthDetailView(app: app, month: month)
             }
