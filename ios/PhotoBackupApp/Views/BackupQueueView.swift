@@ -4,6 +4,8 @@ import SwiftUI
 struct BackupQueueView: View {
     @ObservedObject var app: AppState
     @ObservedObject var auth: AuthService
+    /// 直接观察备份编排器：isRunning/isPaused/进度/速度变化才能即时刷新按钮与文案。
+    @ObservedObject var backup: BackupCoordinator
     @State private var showReport = false
 
     var body: some View {
@@ -39,8 +41,8 @@ struct BackupQueueView: View {
                         .font(.system(.title2, design: .monospaced)).monospacedDigit()
                 }
                 Spacer()
-                if app.backup.isRunning {
-                    ProgressView(value: app.backup.total > 0 ? Double(app.backup.completed) / Double(app.backup.total) : 0)
+                if backup.isRunning {
+                    ProgressView(value: backup.total > 0 ? Double(backup.completed) / Double(backup.total) : 0)
                         .progressViewStyle(.circular)
                         .frame(width: 44, height: 44)
                 }
@@ -71,15 +73,15 @@ struct BackupQueueView: View {
                     .foregroundStyle(DSColor.accent)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if app.backup.isRunning {
+            if backup.isRunning {
                 // 显式写 SwiftUI.TimelineView：项目里的首页视图也叫 TimelineView，避免同名解析到 AppState 参数。
                 SwiftUI.TimelineView(.periodic(from: Date(), by: 1.0)) { context in
-                    let speed = app.backup.currentSpeed(at: context.date)
+                    let speed = backup.currentSpeed(at: context.date)
                     HStack(spacing: 6) {
                         Image(systemName: "speedometer")
                             .font(.system(size: 13))
                             .foregroundStyle(DSColor.accent)
-                        if app.backup.isPaused {
+                        if backup.isPaused {
                             Text("已暂停")
                                 .foregroundStyle(DSColor.fg2)
                         } else if speed > 0 {
@@ -90,7 +92,7 @@ struct BackupQueueView: View {
                                 .foregroundStyle(DSColor.fg2)
                         }
                         Spacer(minLength: 0)
-                        Text("本次已传 \(formattedSize(app.backup.sessionBytes))")
+                        Text("本次已传 \(formattedSize(backup.sessionBytes))")
                             .foregroundStyle(DSColor.fg2)
                     }
                     .font(.system(.caption, design: .monospaced))
@@ -98,7 +100,7 @@ struct BackupQueueView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            if let err = app.backup.lastError {
+            if let err = backup.lastError {
                 Text(err)
                     .font(.caption)
                     .foregroundStyle(DSColor.danger)
@@ -115,9 +117,9 @@ struct BackupQueueView: View {
     }
 
     private var runningTitle: String? {
-        guard app.backup.isRunning else { return nil }
-        let prefix = app.backup.currentName.hasPrefix("备机") ? "正在写备机" : "正在写主机"
-        return "\(prefix) · \(app.backup.completed)/\(max(app.backup.total, 1))"
+        guard backup.isRunning else { return nil }
+        let prefix = backup.currentName.hasPrefix("备机") ? "正在写备机" : "正在写主机"
+        return "\(prefix) · \(backup.completed)/\(max(backup.total, 1))"
     }
 
     /// 写入位置对应的状态文案：仅备机（家中存储）/ 双写 / 仅主机（公司电脑）。
@@ -173,15 +175,15 @@ struct BackupQueueView: View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 Button {
-                    if app.backup.isRunning {
-                        if app.backup.isPaused { app.backup.resume() } else { app.backup.pause() }
+                    if backup.isRunning {
+                        if backup.isPaused { backup.resume() } else { backup.pause() }
                     } else {
                         app.startBackup()
                     }
                 } label: {
                     Label(
-                        app.backup.isRunning ? (app.backup.isPaused ? "继续备份" : "暂停备份") : "一键备份",
-                        systemImage: app.backup.isRunning ? (app.backup.isPaused ? "play.circle.fill" : "pause.circle.fill") : "cloud.upload"
+                        backup.isRunning ? (backup.isPaused ? "继续备份" : "暂停备份") : "一键备份",
+                        systemImage: backup.isRunning ? (backup.isPaused ? "play.circle.fill" : "pause.circle.fill") : "cloud.upload"
                     )
                     .frame(maxWidth: .infinity, minHeight: 44)
                 }

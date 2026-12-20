@@ -11,6 +11,8 @@ struct SettingsView: View {
     @State private var backupBusy = false
     @State private var backupMessage: String?
     @State private var backupMessageOK = false
+    /// 本机真实缓存占用（临时导出文件 + 看图云端预览缓存 + URL 缓存），与云端备份容量分开显示。
+    @State private var localCacheBytes: Int64 = 0
 
     var body: some View {
         NavigationStack {
@@ -23,7 +25,13 @@ struct SettingsView: View {
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.large)
-            .task { _ = await auth.probeBackupCloud() }
+            .task {
+                _ = await auth.probeBackupCloud()
+                refreshLocalCacheSize()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .appDidBecomeActive)) { _ in
+                refreshLocalCacheSize()
+            }
         }
     }
 
@@ -177,13 +185,69 @@ struct SettingsView: View {
 
     private var storageSection: some View {
         Section("存储与缓存") {
-            LabeledContent("本机占用", value: ByteCountFormatter.string(fromByteCount: app.stats?.sizeBytes ?? 0, countStyle: .file))
-            Button("清理临时导出文件") {
-                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("photo-export", isDirectory: true)
-                try? FileManager.default.removeItem(at: dir)
+            LabeledContent("云端备份容量", value: Self.formatBytes(app.stats?.sizeBytes ?? 0))
+            LabeledContent("本机缓存", value: Self.formatBytes(localCacheBytes))
+            Button("清理本机缓存") {
+                clearLocalCache()
+                refreshLocalCacheSize()
             }
             .frame(minHeight: 44)
+            Text("云端备份容量是服务器上已备份照片的总大小，不占手机空间；本机缓存是导出临时文件与看图预览缓存，清理不影响任何备份。")
+                .font(.caption)
+                .foregroundStyle(DSColor.fg2)
         }
+    }
+
+    private func refreshLocalCacheSize() {
+        localCacheBytes = Self.cacheBytes()
+    }
+
+    /// 统计 App 沙盒内临时目录（导出临时文件/云端预览）与缓存目录的实际占用。
+    private static func cacheBytes() -> Int64 {
+        let fm = FileManager.default
+        var total: Int64 = 0
+        var dirs: [URL] = [fm.temporaryDirectory]
+        if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            dirs.append(caches)
+        }
+        for dir in dirs {
+            guard let enumerator = fm.enumerator(
+                at: dir,
+                includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for case let url as URL in enumerator {
+                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+                if values?.isRegularFile == true, let size = values?.fileSize {
+                    total += Int64(size)
+                }
+            }
+        }
+        return total
+    }
+
+    /// 只清缓存：临时导出文件、看图下载的云端预览副本、URL 缓存；照片备份/配对/原图仓库完全不动。
+    private func clearLocalCache() {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+        try? fm.removeItem(at: tmp.appendingPathComponent("photo-export", isDirectory: true))
+        if let contents = try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
+            for url in contents where url.lastPathComponent.hasPrefix("cloud-preview-") {
+                try? fm.removeItem(at: url)
+            }
+        }
+        URLCache.shared.removeAllCachedResponses()
+        if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first,
+           let contents = try? fm.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil) {
+            for url in contents {
+                try? fm.removeItem(at: url)
+            }
+        }
+    }
+
+    private static func formatBytes(_ bytes: Int64) -> String {
+        if bytes <= 0 { return "0 B" }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     private var aboutSection: some View {

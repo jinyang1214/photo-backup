@@ -84,10 +84,16 @@ final class BackupCoordinator: ObservableObject {
                 if Task.isCancelled { break }
 
                 await MainActor.run {
-                    self.currentName = asset.localIdentifier
+                    self.currentName = target == .backupOnly ? "备机 准备原图…" : "主机 准备原图…"
                 }
                 do {
                     let exported = try await PhotoExporter.export(asset: asset, into: dir)
+                    // 每张导出完成后立即删除本机临时原片（无论成功/失败/取消），避免临时缓存越积越大。
+                    defer {
+                        for exportedResource in exported.resources {
+                            try? FileManager.default.removeItem(at: exportedResource.fileURL)
+                        }
+                    }
                     let assetId = TransferService.deterministicAssetID(for: asset.localIdentifier)
 
                     if target == .backupOnly {
@@ -229,11 +235,19 @@ final class BackupCoordinator: ObservableObject {
         lastByteAt = nil
         speedWindowStart = nil
         speedWindowBytes = 0
+        cleanupTempDirectory()
     }
 
     private func tempDirectory() -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("photo-export", isDirectory: true)
+        // 开跑前清掉上一次中断遗留的临时导出文件，避免占用本机存储。
+        try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }
+
+    private func cleanupTempDirectory() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("photo-export", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
     }
 }

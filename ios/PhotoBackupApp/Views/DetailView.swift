@@ -74,15 +74,27 @@ final class ViewerViewModelStore: ObservableObject {
 
     func existing(_ id: String) -> DetailViewModel? { vms[id] }
 
+    /// 当前已加载 VM 的预览图（本机原片已删时由云端下载生成），供胶片条复用，避免出现空白格。
+    func existingPreviewImage(for item: PhotoViewerItem) -> UIImage? {
+        vms[item.id]?.previewImage
+    }
+
     func evict(_ id: String) {
+        vms[id]?.cleanupPreviewCache()
         vms[id] = nil
         order.removeAll { $0 == id }
+    }
+
+    /// 关闭看图页时清理所有下载到本机的云端预览缓存（原始备份仍在云端）。
+    func cleanupAll() {
+        for (_, vm) in vms { vm.cleanupPreviewCache() }
     }
 
     /// 同时保留的 VM 上限（含邻居预加载），避免滑很远后大图内存堆积。
     private func trim() {
         while order.count > 8 {
             let old = order.removeFirst()
+            vms[old]?.cleanupPreviewCache()
             vms[old] = nil
         }
     }
@@ -144,7 +156,8 @@ struct PhotoDetailPager: View {
                     onPageChange: { newIndex in
                         setPage(newIndex)
                     },
-                    onTapMedia: { toggleChrome() }
+                    onTapMedia: { toggleChrome() },
+                    onDismiss: { dismiss() }
                 )
                 // 删除后条目集合变化 → 以 id 列表为身份重建分页器，页数与起始页对齐。
                 .id(items.map(\.id).joined(separator: "|"))
@@ -157,6 +170,7 @@ struct PhotoDetailPager: View {
                         items: items,
                         index: index,
                         vm: vm,
+                        store: store,
                         isLivePlaying: $isLivePlaying,
                         isVideoPlaying: $isVideoPlaying,
                         showsInfo: $showsInfo,
@@ -179,6 +193,7 @@ struct PhotoDetailPager: View {
         .statusBarHidden(chromeHidden)
         .persistentSystemOverlays(chromeHidden ? .hidden : .automatic)
         .preferredColorScheme(chromeHidden ? .dark : .light)
+        .onDisappear { store.cleanupAll() }
         .sheet(isPresented: $showsDownloads) {
             DownloadQueueView(vm: downloadVM)
         }
@@ -314,6 +329,7 @@ private struct ViewerChrome: View {
     let items: [PhotoViewerItem]
     let index: Int
     @ObservedObject var vm: DetailViewModel
+    let store: ViewerViewModelStore
     @Binding var isLivePlaying: Bool
     @Binding var isVideoPlaying: Bool
     @Binding var showsInfo: Bool
@@ -579,7 +595,7 @@ private struct ViewerChrome: View {
                 LazyHStack(spacing: 3) {
                     ForEach(items) { candidate in
                         let selected = candidate.id == item.id
-                        FilmstripThumb(item: candidate, isSelected: selected)
+                        FilmstripThumb(item: candidate, isSelected: selected, store: store)
                             .padding(.horizontal, selected ? 13 : 0)
                             .id(candidate.id)
                             .onTapGesture { onSelect(candidate.id) }
@@ -736,12 +752,18 @@ private struct ViewerChrome: View {
 private struct FilmstripThumb: View {
     let item: PhotoViewerItem
     let isSelected: Bool
+    let store: ViewerViewModelStore
     @State private var image: UIImage?
 
     var body: some View {
         Group {
             if let image {
                 Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else if let remote = store.existingPreviewImage(for: item) {
+                // 本机原片已删除的云端照片：复用当前/相邻页从云端下载的预览，不再显示空白格。
+                Image(uiImage: remote)
                     .resizable()
                     .scaledToFill()
             } else {
@@ -781,6 +803,7 @@ private struct PagingPhotoScroller: UIViewControllerRepresentable {
     @Binding var isVideoPlaying: Bool
     let onPageChange: (Int) -> Void
     let onTapMedia: () -> Void
+    let onDismiss: () -> Void
 
     func makeUIViewController(context: Context) -> PhotoPagingController {
         PhotoPagingController(
@@ -790,13 +813,15 @@ private struct PagingPhotoScroller: UIViewControllerRepresentable {
             isLivePlaying: $isLivePlaying,
             isVideoPlaying: $isVideoPlaying,
             onPageChange: onPageChange,
-            onTapMedia: onTapMedia
+            onTapMedia: onTapMedia,
+            onDismiss: onDismiss
         )
     }
 
     func updateUIViewController(_ controller: PhotoPagingController, context: Context) {
         controller.onPageChange = onPageChange
         controller.onTapMedia = onTapMedia
+        controller.onDismiss = onDismiss
         controller.isLivePlaying = $isLivePlaying
         controller.isVideoPlaying = $isVideoPlaying
         if !controller.isUserInteracting, controller.currentPageIndex != pageIndex {
@@ -816,6 +841,7 @@ private final class PhotoPagingController: UIViewController, UIScrollViewDelegat
     var isVideoPlaying: Binding<Bool>
     var onPageChange: ((Int) -> Void)?
     var onTapMedia: (() -> Void)?
+    var onDismiss: (() -> Void)?
 
     private let scrollView = UIScrollView()
     private var pages: [Int: UIHostingController<PhotoViewerPage>] = [:]
@@ -833,7 +859,8 @@ private final class PhotoPagingController: UIViewController, UIScrollViewDelegat
         isLivePlaying: Binding<Bool>,
         isVideoPlaying: Binding<Bool>,
         onPageChange: @escaping (Int) -> Void,
-        onTapMedia: @escaping () -> Void
+        onTapMedia: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
     ) {
         self.items = items
         self.store = store
@@ -842,6 +869,7 @@ private final class PhotoPagingController: UIViewController, UIScrollViewDelegat
         self.isVideoPlaying = isVideoPlaying
         self.onPageChange = onPageChange
         self.onTapMedia = onTapMedia
+        self.onDismiss = onDismiss
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -873,10 +901,21 @@ private final class PhotoPagingController: UIViewController, UIScrollViewDelegat
         tap.cancelsTouchesInView = false
         tap.delegate = self
         scrollView.addGestureRecognizer(tap)
+
+        // 向下滑动返回相册网格（与横向分页、单击切 chrome 并存）。
+        let swipeDown = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipeDown))
+        swipeDown.direction = .down
+        swipeDown.cancelsTouchesInView = false
+        swipeDown.delegate = self
+        scrollView.addGestureRecognizer(swipeDown)
     }
 
     @objc private func handleTap() {
         onTapMedia?()
+    }
+
+    @objc private func handleSwipeDown() {
+        onDismiss?()
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,

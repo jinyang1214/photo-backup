@@ -65,7 +65,8 @@ final class TransferService {
 
         let total = exported.resources.count
         for (index, resource) in exported.resources.enumerated() {
-            if shouldPause() { throw CancellationError() }
+            // 暂停时等待继续（不要抛 CancellationError，否则会中断整轮备份）。
+            try await waitWhilePaused(shouldPause)
 
             // isLive 必须显式传值：静态照片 false 才能从 partial 转 ready；
             // Live Photo true 时缺 pairedVideo 则服务端保守停在 partial（零丢失红线）。
@@ -150,7 +151,8 @@ final class TransferService {
         // 连续失败计数：链路断开时快速重试；只有连续多次无进展才对外报错，避免无限转圈。
         var consecutiveFailures = 0
         while offset < size {
-            if shouldPause() { throw CancellationError() }
+            // 暂停时原地等待；只有任务真正被取消（关闭/重启备份）才抛 CancellationError。
+            try await waitWhilePaused(shouldPause)
             try handle.seek(toOffset: UInt64(offset))
             let length = Int(min(chunkSize, size - offset))
             guard let chunk = try handle.read(upToCount: length), !chunk.isEmpty else {
@@ -208,6 +210,15 @@ final class TransferService {
                 offset: offset, total: size, deltaBytes: transferred
             ))
         }
+    }
+
+    /// 用户暂停备份时挂起等待（每 200ms 检查一次），恢复后原地继续；任务取消才真正退出。
+    private func waitWhilePaused(_ shouldPause: @escaping () -> Bool) async throws {
+        while shouldPause() {
+            if Task.isCancelled { throw CancellationError() }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        if Task.isCancelled { throw CancellationError() }
     }
 
     private func queryOffset(_ url: URL, token: String? = nil) async throws -> Int64 {

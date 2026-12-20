@@ -163,6 +163,8 @@ final class AppState: ObservableObject {
             )
             stats = value
             failedAssetIDs = Set(value.failedItems.map(\.assetId))
+            // 成功刷新即清掉上一次的残留错误提示（例如请求被取消的 cancelled）。
+            errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
         }

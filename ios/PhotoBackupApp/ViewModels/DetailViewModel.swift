@@ -4,6 +4,7 @@ import PhotosUI
 import UIKit
 import CoreLocation
 import AVFoundation
+import ImageIO
 
 @MainActor
 final class DetailViewModel: ObservableObject {
@@ -111,16 +112,26 @@ final class DetailViewModel: ObservableObject {
             asset = detail
             resources = list.resources
             integrity = computeIntegrity(detail)
-            if detail.isLive {
-                await loadLivePhoto(localID: detail.localIdentifier)
-                // 实况加载失败（如本机已删/未本地化）时退回静态大图，避免详情页只剩占位块。
-                if livePhoto == nil { await loadStillPreview(for: detail) }
-                // 实况也要有一张静态图供分享/占位使用。
-                if previewImage == nil { previewImage = await stillPreview(localID: detail.localIdentifier) }
-            } else if isVideo {
-                await loadVideoPreview(localID: detail.localIdentifier)
+            if Self.hasLocalAsset(detail.localIdentifier) {
+                if detail.isLive {
+                    await loadLivePhoto(localID: detail.localIdentifier)
+                    // 实况加载失败（如未本地化）时退回静态大图，避免详情页只剩占位块。
+                    if livePhoto == nil { await loadStillPreview(for: detail) }
+                    // 实况也要有一张静态图供分享/占位使用。
+                    if previewImage == nil { previewImage = await stillPreview(localID: detail.localIdentifier) }
+                } else if isVideo {
+                    await loadVideoPreview(localID: detail.localIdentifier)
+                } else {
+                    await loadStillPreview(for: detail)
+                }
+                // 本机原片取不到（例如 iCloud 未本地化/相册权限受限）但云端已备份：回退下载云端原图做预览。
+                if livePhoto == nil, videoPlayer == nil, previewImage == nil, errorMessage == nil {
+                    await loadCloudPreview(asset: detail, resources: list.resources)
+                }
             } else {
-                await loadStillPreview(for: detail)
+                // 本机相册已删除 / 纯云端资产：从自己备份的云端下载原图（实况含配对视频）做只读预览，
+                // 不再依赖本机 PHAsset，所以删了手机原片也能在云空间查看。
+                await loadCloudPreview(asset: detail, resources: list.resources)
             }
             resolvePlaceIfNeeded(localID: detail.localIdentifier, rawLocation: detail.location)
         } catch {
@@ -141,6 +152,141 @@ final class DetailViewModel: ObservableObject {
         }
         if livePhoto == nil, videoPlayer == nil, previewImage == nil, errorMessage == nil {
             errorMessage = "无法加载这张照片（可能已从本机相册删除）"
+        }
+    }
+
+    // MARK: - 云端原图预览（本机原片已删除 / 未本地化时使用，只读显示）
+
+    private static func hasLocalAsset(_ localID: String?) -> Bool {
+        guard let localID, !localID.isEmpty else { return false }
+        return PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil).firstObject != nil
+    }
+
+    /// 从当前活动云端（通常为家中备机）下载必需资源的原始字节到临时缓存，用于只读预览：
+    /// 静态照片解码为预览图；视频交给 AVPlayer；实况用照片 + 配对视频合成 PHLivePhoto。
+    /// 不修改任何备份数据；缓存目录在离开看图页或缓存淘汰时删除。
+    private func loadCloudPreview(asset detail: Asset, resources list: [Resource]) async {
+        let needed = list.filter { $0.isRequired && $0.status == .ready }
+        guard !needed.isEmpty else {
+            errorMessage = "云端备份还不完整，无法预览"
+            return
+        }
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cloud-preview-\(detail.id)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var localURLs: [String: URL] = [:]
+            for resource in needed {
+                let base = resource.type.rawValue + "-" + String(resource.sha256.prefix(8))
+                let downloadURL = dir.appendingPathComponent(base + ".download")
+                try await DownloadService.shared.download(
+                    baseURL: baseURL,
+                    resourceID: resource.id,
+                    expectedSHA: resource.sha256,
+                    expectedSize: resource.size,
+                    to: downloadURL,
+                    token: token,
+                    onProgress: { _ in },
+                    shouldPause: { false }
+                )
+                let ext = Self.detectFileExtension(downloadURL, type: resource.type)
+                let finalURL = dir.appendingPathComponent(base + "." + ext)
+                if FileManager.default.fileExists(atPath: finalURL.path) {
+                    try FileManager.default.removeItem(at: finalURL)
+                }
+                try FileManager.default.moveItem(at: downloadURL, to: finalURL)
+                localURLs[resource.type.rawValue] = finalURL
+            }
+
+            if isVideo {
+                if let movieURL = localURLs[ResourceType.video.rawValue] ?? localURLs[ResourceType.pairedVideo.rawValue] {
+                    videoPlayer = AVPlayer(url: movieURL)
+                } else {
+                    errorMessage = "云端缺少视频原文件，无法预览"
+                }
+                return
+            }
+
+            guard let photoURL = localURLs[ResourceType.photo.rawValue], let image = Self.decodePreviewImage(photoURL) else {
+                errorMessage = "云端原图无法解码显示"
+                return
+            }
+            previewImage = image
+            if detail.isLive, let videoURL = localURLs[ResourceType.pairedVideo.rawValue] {
+                if let live = await Self.requestLivePhoto(
+                    photoURL: photoURL, videoURL: videoURL, placeholder: image
+                ) {
+                    livePhoto = live
+                }
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = "云端原图加载失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 清理本资产下载到本机的只读预览缓存（云端原备份不受影响）。
+    func cleanupPreviewCache() {
+        guard let cloudAssetID, !cloudAssetID.isEmpty else { return }
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cloud-preview-\(cloudAssetID)", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    /// 按文件头魔数判断扩展名：PHLivePhoto / AVPlayer 需要真实后缀才能正确识别容器。
+    private static func detectFileExtension(_ url: URL, type: ResourceType) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            return type == .pairedVideo || type == .video ? "mov" : "jpg"
+        }
+        let data = (try? handle.read(upToCount: 32)) ?? Data()
+        try? handle.close()
+        let bytes = [UInt8](data)
+        if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) { return "png" }
+        if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return "jpg" }
+        if bytes.count >= 12, String(bytes: bytes[4..<8], encoding: .ascii) == "ftyp" {
+            let brand = String(bytes: bytes[8..<12], encoding: .ascii) ?? ""
+            if brand == "qt  " { return "mov" }
+            if brand.hasPrefix("hei") || brand.hasPrefix("hev") || brand == "mif1" || brand == "msf1" {
+                return "heic"
+            }
+            return "mp4"
+        }
+        if type == .pairedVideo || type == .video { return "mov" }
+        return "jpg"
+    }
+
+    /// 仅用于只读预览：从下载的原图生成最大 2400px 的显示用缩略图，避免 4800 万像素原图占满内存。
+    private static func decodePreviewImage(_ url: URL) -> UIImage? {
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2400,
+                kCGImageSourceCreateThumbnailWithTransform: true
+            ]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                return UIImage(cgImage: cg)
+            }
+        }
+        return UIImage(contentsOfFile: url.path)
+    }
+
+    private static func requestLivePhoto(
+        photoURL: URL,
+        videoURL: URL,
+        placeholder: UIImage
+    ) async -> PHLivePhoto? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<PHLivePhoto?, Never>) in
+            let once = ResumeOnce()
+            PHLivePhoto.request(
+                withResourceFileURLs: [photoURL, videoURL],
+                placeholderImage: placeholder,
+                targetSize: CGSize(width: 1600, height: 1600),
+                contentMode: .aspectFit
+            ) { livePhoto, _ in
+                guard once.claim() else { return }
+                DispatchQueue.main.async { continuation.resume(returning: livePhoto) }
+            }
         }
     }
 
