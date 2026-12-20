@@ -173,6 +173,16 @@ struct TimelineView: View {
         }
     }
 
+    /// 云空间月份卡片封面的云端缩略图兜底（本机卡片返回 nil）。
+    private func monthRemoteCover(_ month: PhotoMonthGroup) -> (@MainActor () async -> UIImage?)? {
+        guard !month.isLocal, let assetID = month.coverAssetID else { return nil }
+        return {
+            await CloudThumbnailLoader.shared.thumbnail(
+                assetID: assetID, baseURL: app.baseURL, token: app.activeToken
+            )
+        }
+    }
+
     private func timeContent(_ sections: [PhotoYearSection], side: CGFloat) -> some View {
         return VStack(alignment: .leading, spacing: 16) {
             ForEach(sections) { section in
@@ -198,12 +208,7 @@ struct TimelineView: View {
                                 MonthCard(
                                     month: month,
                                     side: side,
-                                    remoteThumbnail: month.isLocal ? nil : {
-                                        guard let assetID = month.coverAssetID else { return nil }
-                                        return await CloudThumbnailLoader.shared.thumbnail(
-                                            assetID: assetID, baseURL: app.baseURL, token: app.activeToken
-                                        )
-                                    }
+                                    remoteThumbnail: monthRemoteCover(month)
                                 )
                             }
                             .buttonStyle(.plain)
