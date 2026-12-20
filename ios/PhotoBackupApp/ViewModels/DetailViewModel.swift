@@ -427,72 +427,14 @@ final class DetailViewModel: ObservableObject {
     }
 
     func downloadOriginal() async {
-        guard let asset else { return }
+        guard let cloudAssetID else { return }
         isDownloading = true
         downloadMessage = nil
         do {
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("restore-\(asset.id)", isDirectory: true)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-            var photoURL: URL?
-            var videoURL: URL?
-            var movieURL: URL?
-            var photoSHA = ""
-            var videoSHA: String?
-            var movieSHA = ""
-
-            for resource in requiredResources where resource.status == .ready {
-                let file = dir.appendingPathComponent(resource.type.rawValue + ".bin")
-                try await DownloadService.shared.download(
-                    baseURL: baseURL,
-                    resourceID: resource.id,
-                    expectedSHA: resource.sha256,
-                    expectedSize: resource.size,
-                    to: file,
-                    token: token,
-                    onProgress: { _ in },
-                    shouldPause: { false }
-                )
-                switch resource.type {
-                case .photo:
-                    photoURL = file
-                    photoSHA = resource.sha256
-                case .pairedVideo:
-                    videoURL = file
-                    videoSHA = resource.sha256
-                case .video:
-                    movieURL = file
-                    movieSHA = resource.sha256
-                default: break
-                }
-            }
-
-            let location = decodeLocation(asset.location)
-            if isVideo {
-                // 独立视频资产（mediaType == .video）：唯一必需资源 .video，
-                // 必须用 .video 资源类型写回，不能走实况的 .pairedVideo 组合（ADR-012）。
-                guard let movieURL else {
-                    throw PhotoRestorer.RestoreError.checksumMismatch("缺少视频原始字节")
-                }
-                _ = try await PhotoRestorer.restoreVideo(PhotoRestorer.VideoRestoreInput(
-                    videoURL: movieURL,
-                    creationDate: asset.creationDate,
-                    location: location,
-                    expectedVideoSHA: movieSHA
-                ))
-                downloadMessage = "视频 / 拍摄时间 / 地点完整还原"
-            } else {
-                guard let photoURL else { throw PhotoRestorer.RestoreError.checksumMismatch("缺少静态图") }
-                _ = try await PhotoRestorer.restore(PhotoRestorer.RestoreInput(
-                    photoURL: photoURL,
-                    pairedVideoURL: asset.isLive ? videoURL : nil,
-                    creationDate: asset.creationDate,
-                    location: location,
-                    expectedPhotoSHA: photoSHA,
-                    expectedVideoSHA: videoSHA
-                ))
-                downloadMessage = "实况 / EXIF / 原图完整还原"
-            }
+            // 与网格批量下载共用同一服务：从当前活动云端下载原始字节、校验后还原写入相册。
+            downloadMessage = try await CloudRestoreService.restoreAsset(
+                assetID: cloudAssetID, baseURL: baseURL, token: token
+            )
         } catch {
             downloadMessage = error.localizedDescription
         }

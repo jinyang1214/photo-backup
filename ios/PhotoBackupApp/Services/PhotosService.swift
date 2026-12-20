@@ -67,8 +67,14 @@ final class PhotosService: ObservableObject {
         guard let phAsset = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil).firstObject else {
             throw DeleteError.notFound
         }
+        try await deleteFromLibrary(assets: [phAsset])
+    }
+
+    /// 批量从系统相册删除（系统只弹一次确认框）。只删本机原片，不影响云空间备份。
+    static func deleteFromLibrary(assets: [PHAsset]) async throws {
+        guard !assets.isEmpty else { throw DeleteError.notFound }
         try await PHPhotoLibrary.shared().performChanges {
-            PHAssetChangeRequest.deleteAssets([phAsset] as NSArray)
+            PHAssetChangeRequest.deleteAssets(assets as NSArray)
         }
     }
 

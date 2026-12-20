@@ -34,63 +34,87 @@ struct PhotoTile: View {
     var isVideo: Bool = false
     /// 正方形格子边长（由 PhotoGridSpec.side 传入，显式写死，避免被图片比例撑开）。
     let side: CGFloat
+    /// 多选模式：左上角显示选择圆点，选中时压暗并打勾。
+    var selectionMode: Bool = false
+    var isSelected: Bool = false
+    /// 长按进入多选（0.4s）；未配置时无长按行为。
+    var onLongPress: (() -> Void)? = nil
     let onTap: () -> Void
     @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 16
 
     @State private var thumbnail: UIImage?
 
     var body: some View {
-        Button(action: onTap) {
-            ZStack(alignment: .topLeading) {
-                DSColor.placeholder
-                    .frame(width: side, height: side)
-                if let thumbnail {
-                    Image(uiImage: thumbnail)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: side, height: side)
-                        .clipped()
-                }
-
-                if asset.isLive {
-                    Image(systemName: "livephoto")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .shadow(radius: 1)
-                        .padding(4)
-                } else if isVideo {
-                    Image(systemName: "video.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .shadow(radius: 1)
-                        .padding(4)
-                        .accessibilityLabel("视频")
-                }
-
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        StatusBadge(state: state, size: badgeSize)
-                            .padding(4)
-                            .background(DSColor.background.opacity(0.6), in: Circle())
-                    }
-                }
+        ZStack(alignment: .topLeading) {
+            DSColor.placeholder
                 .frame(width: side, height: side)
+            if let thumbnail {
+                Image(uiImage: thumbnail)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: side, height: side)
+                    .clipped()
+            }
+
+            if asset.isLive {
+                Image(systemName: "livephoto")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .shadow(radius: 1)
+                    .padding(4)
+            } else if isVideo {
+                Image(systemName: "video.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .shadow(radius: 1)
+                    .padding(4)
+                    .accessibilityLabel("视频")
+            }
+
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    StatusBadge(state: state, size: badgeSize)
+                        .padding(4)
+                        .background(DSColor.background.opacity(0.6), in: Circle())
+                }
             }
             .frame(width: side, height: side)
-            .clipped()
-            .contentShape(Rectangle())
+
+            if selectionMode {
+                Color.black.opacity(isSelected ? 0.24 : 0.0)
+                    .frame(width: side, height: side)
+                    .allowsHitTesting(false)
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(isSelected ? DSColor.accent : Color.white)
+                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+                    .padding(5)
+                    .frame(width: side, height: side, alignment: .topTrailing)
+                    .allowsHitTesting(false)
+            }
         }
-        .buttonStyle(.plain)
         .frame(width: side, height: side)
+        .clipped()
+        .contentShape(Rectangle())
+        .onTapGesture { onTap() }
+        .onLongPressGesture(minimumDuration: 0.4, maximumDistance: 30) {
+            onLongPress?()
+        }
         .task { await loadThumbnail() }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(accessibilityText)
+        .accessibilityAction { onTap() }
     }
 
     private var accessibilityText: String {
         let date = asset.creationDate?.formatted(date: .abbreviated, time: .omitted) ?? "未知日期"
         let kind = isVideo ? "视频" : "照片"
+        if selectionMode {
+            return "\(date) 的\(kind)，\(isSelected ? "已选中" : "未选中")"
+        }
         return "\(date) 的\(kind)，\(state.label)"
     }
 

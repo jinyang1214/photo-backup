@@ -151,40 +151,13 @@ struct AlbumDetailView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let side = PhotoGridSpec.side(for: geo.size.width)
-            ScrollView {
-                if items.isEmpty {
-                    StatePlaceholder(
-                        symbol: album.symbol,
-                        title: "这里还没有照片",
-                        message: "备份完成后，\(album.title)会出现在这里。"
-                    )
-                    .padding(.top, 48)
-                } else {
-                    LazyVGrid(columns: PhotoGridSpec.columns(side: side), spacing: PhotoGridSpec.spacing) {
-                        ForEach(items) { asset in
-                            PhotoTile(
-                                asset: asset,
-                                state: app.state(for: asset),
-                                isVideo: app.isVideo(asset),
-                                side: side
-                            ) {
-                                let viewerItems = items.map {
-                                    PhotoViewerItem(asset: $0, isVideo: app.isVideo($0))
-                                }
-                                NotificationCenter.default.post(
-                                    name: .openAssetDetail,
-                                    object: AssetDetailTarget(items: viewerItems, assetID: asset.id)
-                                )
-                            }
-                        }
-                    }
-                    .padding(PhotoGridSpec.padding)
-                }
-            }
-        }
-        .background(DSColor.background)
+        CloudAssetGrid(
+            app: app,
+            assets: items,
+            emptySymbol: album.symbol,
+            emptyTitle: "这里还没有照片",
+            emptyMessage: "备份完成后，\(album.title)会出现在这里。"
+        )
         .navigationTitle(album.title)
         .navigationBarTitleDisplayMode(.inline)
     }

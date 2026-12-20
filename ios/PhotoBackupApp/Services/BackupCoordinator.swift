@@ -38,8 +38,9 @@ final class BackupCoordinator: ObservableObject {
         self.transfer = transfer
     }
 
-    func start(assets: [PHAsset]) {
-        guard !isRunning else { return }
+    @discardableResult
+    func start(assets: [PHAsset]) -> Bool {
+        guard !isRunning else { return false }
         isRunning = true
         paused = false
         pauseFlag.set(false)
@@ -168,6 +169,7 @@ final class BackupCoordinator: ObservableObject {
             }
             self.finish()
         }
+        return true
     }
 
     private func trackPartial(assetId: String, status: AssetStatus) {

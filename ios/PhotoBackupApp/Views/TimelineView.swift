@@ -539,40 +539,13 @@ struct MonthDetailView: View {
                     .navigationBarTitleDisplayMode(.inline)
             }
         } else {
-            GeometryReader { geo in
-                let side = PhotoGridSpec.side(for: geo.size.width)
-                ScrollView {
-                    if cloudItems.isEmpty {
-                        StatePlaceholder(
-                            symbol: "photo.stack",
-                            title: "这个月没有照片",
-                            message: "照片可能尚未备份完成。"
-                        )
-                        .padding(.top, 48)
-                    } else {
-                        LazyVGrid(columns: PhotoGridSpec.columns(side: side), spacing: PhotoGridSpec.spacing) {
-                            ForEach(cloudItems) { asset in
-                                PhotoTile(
-                                    asset: asset,
-                                    state: app.state(for: asset),
-                                    isVideo: app.isVideo(asset),
-                                    side: side
-                                ) {
-                                    let items = cloudItems.map {
-                                        PhotoViewerItem(asset: $0, isVideo: app.isVideo($0))
-                                    }
-                                    NotificationCenter.default.post(
-                                        name: .openAssetDetail,
-                                        object: AssetDetailTarget(items: items, assetID: asset.id)
-                                    )
-                                }
-                            }
-                        }
-                        .padding(PhotoGridSpec.padding)
-                    }
-                }
-            }
-            .background(DSColor.background)
+            CloudAssetGrid(
+                app: app,
+                assets: cloudItems,
+                emptySymbol: "photo.stack",
+                emptyTitle: "这个月没有照片",
+                emptyMessage: "照片可能尚未备份完成。"
+            )
             .navigationTitle(month.detailTitle)
             .navigationBarTitleDisplayMode(.inline)
         }
@@ -616,10 +589,18 @@ struct LocalAlbumDetailView: View {
     }
 }
 
-/// 本机照片网格：固定 3 列、1:1 方格；点开统一进全屏看图（左右滑动，已备份带云端信息，未备份仅本机预览）。
+/// 本机照片网格：固定 3 列、1:1 方格；点开统一进全屏看图；长按进入多选，
+/// 可批量「备份所选」「删除本机」（删除只删手机原片，云端备份不受影响）。
 struct LocalPhotoGridView: View {
     @ObservedObject var app: AppState
     let photos: [LocalPhoto]
+
+    @StateObject private var selection = MultiSelectModel()
+
+    private var allIDs: [String] { photos.map(\.id) }
+    private var allSelected: Bool {
+        !photos.isEmpty && photos.allSatisfy { selection.selectedIDs.contains($0.id) }
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -627,13 +608,76 @@ struct LocalPhotoGridView: View {
             ScrollView {
                 LazyVGrid(columns: PhotoGridSpec.columns(side: side), spacing: PhotoGridSpec.spacing) {
                     ForEach(photos) { photo in
-                        LocalPhotoTile(photo: photo, side: side) { open(photo) }
+                        LocalPhotoTile(
+                            photo: photo,
+                            side: side,
+                            selectionMode: selection.isSelecting,
+                            isSelected: selection.selectedIDs.contains(photo.id),
+                            onLongPress: { selection.enter(with: photo.id) }
+                        ) {
+                            if selection.isSelecting {
+                                selection.toggle(photo.id)
+                            } else {
+                                open(photo)
+                            }
+                        }
                     }
                 }
                 .padding(PhotoGridSpec.padding)
             }
         }
         .background(DSColor.background)
+        .navigationBarBackButtonHidden(selection.isSelecting)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                if selection.isSelecting {
+                    Button(allSelected ? "取消全选" : "全选") {
+                        selection.selectAll(allIDs)
+                    }
+                    .disabled(selection.isWorking)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if selection.isSelecting {
+                    Button("完成") {
+                        selection.exit()
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(selection.isWorking)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if selection.isSelecting {
+                SelectionBottomBar(
+                    selectedCount: selection.selectedIDs.count,
+                    isWorking: selection.isWorking,
+                    statusText: selection.statusText,
+                    actions: [
+                        SelectionBarAction(
+                            id: "backup", title: "备份所选",
+                            systemImage: "icloud.and.arrow.up", destructive: false
+                        ) {
+                            backupSelected()
+                        },
+                        SelectionBarAction(
+                            id: "delete", title: "删除本机",
+                            systemImage: "trash", destructive: true
+                        ) {
+                            Task { await deleteSelected() }
+                        }
+                    ]
+                )
+            }
+        }
+        .alert("提示", isPresented: Binding(
+            get: { selection.alertMessage != nil },
+            set: { if !$0 { selection.alertMessage = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(selection.alertMessage ?? "")
+        }
     }
 
     @MainActor
@@ -652,6 +696,39 @@ struct LocalPhotoGridView: View {
             object: AssetDetailTarget(items: items, assetID: targetID)
         )
     }
+
+    /// 多选「备份所选」：只备份选中的本机照片，并切到备份页看进度。
+    private func backupSelected() {
+        let ids = Set(photos.filter { selection.selectedIDs.contains($0.id) }.map(\.id))
+        guard !ids.isEmpty else { return }
+        if app.startBackup(localIDs: ids) {
+            selection.exit()
+            NotificationCenter.default.post(name: .openBackupQueue, object: nil)
+        } else {
+            selection.alertMessage = "备份任务正在进行中，请先到备份页等待完成或暂停后再试"
+        }
+    }
+
+    /// 多选「删除本机」：系统只弹一次确认框；云端备份保留。
+    private func deleteSelected() async {
+        let ids = selection.selectedIDs
+        guard !ids.isEmpty else { return }
+        selection.isWorking = true
+        selection.statusText = "正在从本机相册删除…"
+        let result = await app.deleteLocalPhotos(ids)
+        selection.isWorking = false
+        selection.statusText = nil
+        if result.succeeded > 0 {
+            selection.exit()
+            if result.failed > 0 {
+                selection.alertMessage = "已删除 \(result.succeeded) 项，\(result.failed) 项失败" +
+                    (result.firstError.map { "：\($0)" } ?? "")
+            }
+        } else if let error = result.firstError {
+            selection.alertMessage = "删除失败：\(error)"
+        }
+        // 用户取消系统确认框（无成功也无错误）：保持当前选择不变。
+    }
 }
 
 /// 本机照片格子：仅显示缩略图（ThumbnailLoader），与上传/还原链路无关。
@@ -659,41 +736,60 @@ struct LocalPhotoTile: View {
     let photo: LocalPhoto
     /// 正方形格子边长（由 PhotoGridSpec.side 传入）。
     let side: CGFloat
+    var selectionMode: Bool = false
+    var isSelected: Bool = false
+    var onLongPress: (() -> Void)? = nil
     let onTap: () -> Void
     @State private var thumbnail: UIImage?
 
     var body: some View {
-        Button(action: onTap) {
-            ZStack(alignment: .topLeading) {
-                DSColor.placeholder
+        ZStack(alignment: .topLeading) {
+            DSColor.placeholder
+                .frame(width: side, height: side)
+            if let thumbnail {
+                Image(uiImage: thumbnail)
+                    .resizable()
+                    .scaledToFill()
                     .frame(width: side, height: side)
-                if let thumbnail {
-                    Image(uiImage: thumbnail)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: side, height: side)
-                        .clipped()
-                } else {
-                    Image(systemName: "photo")
-                        .font(.title3)
-                        .foregroundStyle(DSColor.fg2)
-                        .frame(width: side, height: side)
-                }
-
-                if photo.isLive {
-                    badge("livephoto")
-                } else if photo.isVideo {
-                    badge("video.fill")
-                }
+                    .clipped()
+            } else {
+                Image(systemName: "photo")
+                    .font(.title3)
+                    .foregroundStyle(DSColor.fg2)
+                    .frame(width: side, height: side)
             }
-            .frame(width: side, height: side)
-            .clipped()
-            .contentShape(Rectangle())
+
+            if photo.isLive {
+                badge("livephoto")
+            } else if photo.isVideo {
+                badge("video.fill")
+            }
+
+            if selectionMode {
+                Color.black.opacity(isSelected ? 0.24 : 0.0)
+                    .frame(width: side, height: side)
+                    .allowsHitTesting(false)
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(isSelected ? DSColor.accent : Color.white)
+                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+                    .padding(5)
+                    .frame(width: side, height: side, alignment: .topTrailing)
+                    .allowsHitTesting(false)
+            }
         }
-        .buttonStyle(.plain)
         .frame(width: side, height: side)
+        .clipped()
+        .contentShape(Rectangle())
+        .onTapGesture { onTap() }
+        .onLongPressGesture(minimumDuration: 0.4, maximumDistance: 30) {
+            onLongPress?()
+        }
         .task(id: photo.id) { await load() }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(photo.isVideo ? "视频" : (photo.isLive ? "实况照片" : "照片"))
+        .accessibilityAction { onTap() }
     }
 
     private func badge(_ name: String) -> some View {

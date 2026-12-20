@@ -7,6 +7,9 @@
 	objects = {
 
 		/* Begin PBXBuildFile section */
+		0499DF1C9F96E4E349A914F8 /* CloudRestoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CD57D59219A40E56ED413D1 /* CloudRestoreService.swift */; };
+		E4585B2DD664D3F33A1056B9 /* MultiSelect.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6A9865BA26804C6F3FBA7C /* MultiSelect.swift */; };
+		C98F0681DECB3CD2BAB3B86E /* CloudAssetGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = D83E83901C18A61E2F090D3D /* CloudAssetGrid.swift */; };
 		795258C3525FF18462694570 /* APIEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2283B5E809CC5879EAEC370D /* APIEnvelope.swift */; };
 		40C37CB36EDCC5539E0FFCAC /* Asset.swift in Sources */ = {isa = PBXBuildFile; fileRef = 724E870A7A891D3B833FB132 /* Asset.swift */; };
 		5CCC75E092BCF94612CF5923 /* BackupState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8199CA322A6439A2D32E51D /* BackupState.swift */; };
@@ -54,6 +57,9 @@
 		/* End PBXBuildFile section */
 
 		/* Begin PBXFileReference section */
+		4CD57D59219A40E56ED413D1 /* CloudRestoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/CloudRestoreService.swift; sourceTree = "<group>"; };
+		DC6A9865BA26804C6F3FBA7C /* MultiSelect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Common/MultiSelect.swift; sourceTree = "<group>"; };
+		D83E83901C18A61E2F090D3D /* CloudAssetGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/CloudAssetGrid.swift; sourceTree = "<group>"; };
 		2283B5E809CC5879EAEC370D /* APIEnvelope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/APIEnvelope.swift; sourceTree = "<group>"; };
 		724E870A7A891D3B833FB132 /* Asset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/Asset.swift; sourceTree = "<group>"; };
 		D8199CA322A6439A2D32E51D /* BackupState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/BackupState.swift; sourceTree = "<group>"; };
@@ -196,6 +202,9 @@
 				D65E5CAD701DA81631438C9E /* OnboardingView.swift */,
 				9F9DE8F113A0EC4F121B8D6B /* SettingsView.swift */,
 				55E321D8B620026FCF7344FD /* TimelineView.swift */,
+				4CD57D59219A40E56ED413D1 /* CloudRestoreService.swift */,
+				DC6A9865BA26804C6F3FBA7C /* MultiSelect.swift */,
+				D83E83901C18A61E2F090D3D /* CloudAssetGrid.swift */,
 				9086EB4FABCDA7AC931040E5 /* Assets.xcassets */,
 			);
 			path = PhotoBackupApp;
@@ -332,6 +341,9 @@
 				5C74EC32996840A5A59ADC4D /* OnboardingView.swift in Sources */,
 				8B9D94DCB2AAB7758AA8A40B /* SettingsView.swift in Sources */,
 				DD470E0D33BA260A77FAA21B /* TimelineView.swift in Sources */,
+				0499DF1C9F96E4E349A914F8 /* CloudRestoreService.swift in Sources */,
+				E4585B2DD664D3F33A1056B9 /* MultiSelect.swift in Sources */,
+				C98F0681DECB3CD2BAB3B86E /* CloudAssetGrid.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

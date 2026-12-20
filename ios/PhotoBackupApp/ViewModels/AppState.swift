@@ -194,6 +194,97 @@ final class AppState: ObservableObject {
         backup.start(assets: all)
     }
 
+    /// 多选「备份所选」：只把选中的本机照片交给备份编排；已有备份在进行时返回 false。
+    @discardableResult
+    func startBackup(localIDs: Set<String>) -> Bool {
+        guard !backup.isRunning, !localIDs.isEmpty else { return false }
+        let all = photos.fetchAllAssets()
+        let subset = all.filter { localIDs.contains($0.localIdentifier) }
+        guard !subset.isEmpty else { return false }
+        return backup.start(assets: subset)
+    }
+
+    // MARK: - 多选批量操作（云端下载/删除、本机删除）
+
+    struct BatchResult {
+        let succeeded: Int
+        let failed: Int
+        let firstError: String?
+    }
+
+    /// 批量下载所选云端资产并还原到 iPhone 相册（逐项下载校验后写回；单项失败不中断其余）。
+    func restoreCloudAssets(_ ids: [String], onProgress: (@MainActor (Int, Int) -> Void)? = nil) async -> BatchResult {
+        var ok = 0
+        var failed = 0
+        var firstError: String?
+        for (index, id) in ids.enumerated() {
+            onProgress?(index, ids.count)
+            do {
+                _ = try await CloudRestoreService.restoreAsset(
+                    assetID: id, baseURL: auth.activeBaseURL, token: auth.activeToken
+                )
+                ok += 1
+            } catch {
+                failed += 1
+                if firstError == nil { firstError = error.localizedDescription }
+            }
+        }
+        onProgress?(ids.count, ids.count)
+        if ok > 0 {
+            // 还原成功会往系统相册新增照片：刷新本机快照与视频身份。
+            refreshMediaTypes()
+        }
+        return BatchResult(succeeded: ok, failed: failed, firstError: firstError)
+    }
+
+    /// 批量删除云端备份（只删服务端资产记录与资源，不动本机相册原片）。
+    func deleteCloudAssets(_ ids: [String], onProgress: (@MainActor (Int, Int) -> Void)? = nil) async -> BatchResult {
+        var ok = 0
+        var failed = 0
+        var firstError: String?
+        struct DeletedResult: Decodable { let deleted: Bool }
+        for (index, id) in ids.enumerated() {
+            onProgress?(index, ids.count)
+            do {
+                let _: DeletedResult = try await network.request(
+                    baseURL: auth.activeBaseURL, path: "/assets/\(id)", method: "DELETE", token: auth.activeToken
+                )
+                assets.removeAll { $0.id == id }
+                ok += 1
+            } catch {
+                failed += 1
+                if firstError == nil { firstError = error.localizedDescription }
+            }
+        }
+        onProgress?(ids.count, ids.count)
+        if ok > 0 { await loadStats() }
+        return BatchResult(succeeded: ok, failed: failed, firstError: firstError)
+    }
+
+    /// 批量从 iPhone 相册删除原片（系统弹一次确认；云端备份保留）。用户取消系统确认框不算失败。
+    func deleteLocalPhotos(_ ids: Set<String>) async -> BatchResult {
+        let phAssets = ids.compactMap { photos.asset(withLocalIdentifier: $0) }
+        guard !phAssets.isEmpty else {
+            return BatchResult(succeeded: 0, failed: ids.count, firstError: "本机相册里找不到所选照片（可能已被删除）")
+        }
+        do {
+            try await PhotosService.deleteFromLibrary(assets: phAssets)
+            let removed = Set(phAssets.map(\.localIdentifier))
+            refreshMediaTypes()
+            // 防止系统索引瞬时未刷新：直接剔除本次删除项，界面立即更新。
+            localPhotos.removeAll { removed.contains($0.id) }
+            videoLocalIdentifiers.subtract(removed)
+            return BatchResult(succeeded: removed.count, failed: max(0, ids.count - removed.count), firstError: nil)
+        } catch {
+            let ns = error as NSError
+            if ns.domain == "PHPhotosErrorDomain" && ns.code == 3072 {
+                // 用户在系统确认框点取消：不是错误，保持当前选择。
+                return BatchResult(succeeded: 0, failed: 0, firstError: nil)
+            }
+            return BatchResult(succeeded: 0, failed: ids.count, firstError: error.localizedDescription)
+        }
+    }
+
     func refreshAfterBackup() async {
         await loadAssets(reset: true)
         await loadStats()
