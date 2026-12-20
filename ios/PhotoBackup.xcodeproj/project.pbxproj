@@ -7,11 +7,6 @@
 	objects = {
 
 		/* Begin PBXBuildFile section */
-		C6F8E682B6E9E1DBD992947A /* TransferHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A64AF750967761798B565E /* TransferHistoryStore.swift */; };
-		4FC20AF6DCA60E15AB6D1AD1 /* CloudThumbnailLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1872997B4F44A133C0AFE7B0 /* CloudThumbnailLoader.swift */; };
-		0499DF1C9F96E4E349A914F8 /* CloudRestoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CD57D59219A40E56ED413D1 /* CloudRestoreService.swift */; };
-		E4585B2DD664D3F33A1056B9 /* MultiSelect.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6A9865BA26804C6F3FBA7C /* MultiSelect.swift */; };
-		C98F0681DECB3CD2BAB3B86E /* CloudAssetGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = D83E83901C18A61E2F090D3D /* CloudAssetGrid.swift */; };
 		795258C3525FF18462694570 /* APIEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2283B5E809CC5879EAEC370D /* APIEnvelope.swift */; };
 		40C37CB36EDCC5539E0FFCAC /* Asset.swift in Sources */ = {isa = PBXBuildFile; fileRef = 724E870A7A891D3B833FB132 /* Asset.swift */; };
 		5CCC75E092BCF94612CF5923 /* BackupState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8199CA322A6439A2D32E51D /* BackupState.swift */; };
@@ -20,6 +15,9 @@
 		B5D3BEF3D92D7D38F18C629B /* PhotoBackupApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75ACAEE435795409AF74EFDA /* PhotoBackupApp.swift */; };
 		5EA06B700746BC2ED5A01815 /* AuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D7054ECF4EEBDAE8AB2E1E8 /* AuthService.swift */; };
 		29B023CD8C9FC253ABE4E365 /* BackupCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F832788C261BCC598C822602 /* BackupCoordinator.swift */; };
+		EED17C20DB92810B4A1671EA /* CleanupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A090FDA3707CAB2A36E4E38 /* CleanupService.swift */; };
+		0A072D35639708ADB88D84F9 /* CloudRestoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BF2A3968495A85FEDCC928D /* CloudRestoreService.swift */; };
+		2B3EF5E1856DCDA787E0AB2E /* CloudThumbnailLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58ED1404B90F00ADDB78A574 /* CloudThumbnailLoader.swift */; };
 		7C57B3AA307089488AC9DE72 /* DownloadService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F75CE6AC1FED1402E691176F /* DownloadService.swift */; };
 		E8E6313C47F8829409126BB6 /* IncrementalSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9924ED0FBD688CE7C3F4AF1C /* IncrementalSyncService.swift */; };
 		B675AB49BB79F4AE2D3C9272 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E886D6FCA821127AB36AE2F /* KeychainStore.swift */; };
@@ -29,6 +27,7 @@
 		07A9AF5E512ABCE91E28B704 /* PhotoExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57F4497CE3D73DF369D30525 /* PhotoExporter.swift */; };
 		8006B90922EFBA3257E5EE73 /* PhotoRestorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DFE651CD24282B7C2A0289F /* PhotoRestorer.swift */; };
 		68DB14D9E9B819D3BE976B5D /* PhotosService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BE51D17223E095B443E5C60 /* PhotosService.swift */; };
+		CFE64701286CDF26FB09FFB8 /* TransferHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06B46E385C5DF1962ECE66E7 /* TransferHistoryStore.swift */; };
 		EA8CD32E67781F2A2064C3F7 /* TransferService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 476B830082BE3D59C7D9F236 /* TransferService.swift */; };
 		DFA76BBBF8FF716DFB721214 /* AlbumsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01D9E145B3C9050BCD657AD /* AlbumsViewModel.swift */; };
 		24A3BA59639C8BC86F32100D /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4026FA33266C2D665C9FEBAB /* AppState.swift */; };
@@ -38,9 +37,12 @@
 		95E139D81772B583E7799A6C /* SettingsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA53E01FABB03678312710EA /* SettingsViewModel.swift */; };
 		7714034E1319BB4F09F35C21 /* AlbumsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE0870AA67480E945A092F57 /* AlbumsView.swift */; };
 		22763B7F79B35FEA2E4EFE5B /* BackupQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 608E1342F895AC3F314D0DCB /* BackupQueueView.swift */; };
+		9AF6FAEFB7DC099B5CD3243D /* CleanupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 035294A4878962EBC2A0279E /* CleanupView.swift */; };
+		6F3604D2F52DE6204722A763 /* CloudAssetGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8114F3FC59BE8894734B1672 /* CloudAssetGrid.swift */; };
 		43C635E9DD9631ADF44575DA /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = A79FA169AB30909EBBFD932B /* Components.swift */; };
 		EFD48771A431BBD5E1588C73 /* DSColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF28781F28DAB1E12579CA01 /* DSColor.swift */; };
 		EC095A0F437F460DA0DD8034 /* LivePhotoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F340C1740A8D018F839C55D0 /* LivePhotoView.swift */; };
+		519F01EC6E8A1B0B8E206D1E /* MultiSelect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B7C02005AC79730EA909E2B /* MultiSelect.swift */; };
 		95E39DA7DE4BD96B20A48D9B /* PhotoTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33C2D7FA484C01047102AAE8 /* PhotoTile.swift */; };
 		FAE4B4D4C5D68E3A17529F42 /* StatusBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A179BE5A90C48B7C1045E52 /* StatusBadge.swift */; };
 		7115BDB98F875E8F1AC89FFE /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE1E8F28EF46CAB187B7B6A5 /* ContentView.swift */; };
@@ -48,6 +50,7 @@
 		312CDEFE1ADA98C651AAB97C /* DownloadQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40515DC48C5EE4E2ECF9AC0 /* DownloadQueueView.swift */; };
 		5C74EC32996840A5A59ADC4D /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D65E5CAD701DA81631438C9E /* OnboardingView.swift */; };
 		8B9D94DCB2AAB7758AA8A40B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F9DE8F113A0EC4F121B8D6B /* SettingsView.swift */; };
+		040073ADB815CBA852DC93EC /* SimilarPhotosView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86D55469C400DAF4B6779AAD /* SimilarPhotosView.swift */; };
 		DD470E0D33BA260A77FAA21B /* TimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55E321D8B620026FCF7344FD /* TimelineView.swift */; };
 		61712ADC6094DA06423502EA /* APIErrorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07B6CAE0C358D7258E1211D3 /* APIErrorTests.swift */; };
 		D7B955ED6D14010F116C00BD /* BackupStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA836281C92E89CED186CBA1 /* BackupStateTests.swift */; };
@@ -59,48 +62,51 @@
 		/* End PBXBuildFile section */
 
 		/* Begin PBXFileReference section */
-		27A64AF750967761798B565E /* TransferHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/TransferHistoryStore.swift; sourceTree = "<group>"; };
-		1872997B4F44A133C0AFE7B0 /* CloudThumbnailLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/CloudThumbnailLoader.swift; sourceTree = "<group>"; };
-		4CD57D59219A40E56ED413D1 /* CloudRestoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/CloudRestoreService.swift; sourceTree = "<group>"; };
-		DC6A9865BA26804C6F3FBA7C /* MultiSelect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Common/MultiSelect.swift; sourceTree = "<group>"; };
-		D83E83901C18A61E2F090D3D /* CloudAssetGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/CloudAssetGrid.swift; sourceTree = "<group>"; };
-		2283B5E809CC5879EAEC370D /* APIEnvelope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/APIEnvelope.swift; sourceTree = "<group>"; };
-		724E870A7A891D3B833FB132 /* Asset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/Asset.swift; sourceTree = "<group>"; };
-		D8199CA322A6439A2D32E51D /* BackupState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/BackupState.swift; sourceTree = "<group>"; };
-		9521F1950738ADDE985DB024 /* BackupStateAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/BackupStateAdapter.swift; sourceTree = "<group>"; };
-		F1B8C190BA3C47AA397EE389 /* Stats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/Stats.swift; sourceTree = "<group>"; };
+		2283B5E809CC5879EAEC370D /* APIEnvelope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIEnvelope.swift; sourceTree = "<group>"; };
+		724E870A7A891D3B833FB132 /* Asset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Asset.swift; sourceTree = "<group>"; };
+		D8199CA322A6439A2D32E51D /* BackupState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupState.swift; sourceTree = "<group>"; };
+		9521F1950738ADDE985DB024 /* BackupStateAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupStateAdapter.swift; sourceTree = "<group>"; };
+		F1B8C190BA3C47AA397EE389 /* Stats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Stats.swift; sourceTree = "<group>"; };
 		75ACAEE435795409AF74EFDA /* PhotoBackupApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoBackupApp.swift; sourceTree = "<group>"; };
-		9D7054ECF4EEBDAE8AB2E1E8 /* AuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/AuthService.swift; sourceTree = "<group>"; };
-		F832788C261BCC598C822602 /* BackupCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BackupCoordinator.swift; sourceTree = "<group>"; };
-		F75CE6AC1FED1402E691176F /* DownloadService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/DownloadService.swift; sourceTree = "<group>"; };
-		9924ED0FBD688CE7C3F4AF1C /* IncrementalSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/IncrementalSyncService.swift; sourceTree = "<group>"; };
-		1E886D6FCA821127AB36AE2F /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/KeychainStore.swift; sourceTree = "<group>"; };
-		94CA916817991A842A9E602B /* MetadataReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/MetadataReader.swift; sourceTree = "<group>"; };
-		860E343E85ACE2C3328306D0 /* NetworkService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/NetworkService.swift; sourceTree = "<group>"; };
-		080CCB762B10E3C837CB3802 /* PauseFlag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/PauseFlag.swift; sourceTree = "<group>"; };
-		57F4497CE3D73DF369D30525 /* PhotoExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/PhotoExporter.swift; sourceTree = "<group>"; };
-		0DFE651CD24282B7C2A0289F /* PhotoRestorer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/PhotoRestorer.swift; sourceTree = "<group>"; };
-		7BE51D17223E095B443E5C60 /* PhotosService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/PhotosService.swift; sourceTree = "<group>"; };
-		476B830082BE3D59C7D9F236 /* TransferService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/TransferService.swift; sourceTree = "<group>"; };
-		D01D9E145B3C9050BCD657AD /* AlbumsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewModels/AlbumsViewModel.swift; sourceTree = "<group>"; };
-		4026FA33266C2D665C9FEBAB /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewModels/AppState.swift; sourceTree = "<group>"; };
-		54FA4A8AE7FDC268BF674C81 /* DetailViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewModels/DetailViewModel.swift; sourceTree = "<group>"; };
-		7EA1C1E2D1F30A43992B2466 /* DownloadQueueViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewModels/DownloadQueueViewModel.swift; sourceTree = "<group>"; };
-		0CFF0A6174A2CC192F58FB4A /* OnboardingViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewModels/OnboardingViewModel.swift; sourceTree = "<group>"; };
-		EA53E01FABB03678312710EA /* SettingsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewModels/SettingsViewModel.swift; sourceTree = "<group>"; };
-		DE0870AA67480E945A092F57 /* AlbumsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/AlbumsView.swift; sourceTree = "<group>"; };
-		608E1342F895AC3F314D0DCB /* BackupQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/BackupQueueView.swift; sourceTree = "<group>"; };
-		A79FA169AB30909EBBFD932B /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Common/Components.swift; sourceTree = "<group>"; };
-		FF28781F28DAB1E12579CA01 /* DSColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Common/DSColor.swift; sourceTree = "<group>"; };
-		F340C1740A8D018F839C55D0 /* LivePhotoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Common/LivePhotoView.swift; sourceTree = "<group>"; };
-		33C2D7FA484C01047102AAE8 /* PhotoTile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Common/PhotoTile.swift; sourceTree = "<group>"; };
-		2A179BE5A90C48B7C1045E52 /* StatusBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Common/StatusBadge.swift; sourceTree = "<group>"; };
-		EE1E8F28EF46CAB187B7B6A5 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/ContentView.swift; sourceTree = "<group>"; };
-		20528AC27FDDF80BFD385211 /* DetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/DetailView.swift; sourceTree = "<group>"; };
-		D40515DC48C5EE4E2ECF9AC0 /* DownloadQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/DownloadQueueView.swift; sourceTree = "<group>"; };
-		D65E5CAD701DA81631438C9E /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/OnboardingView.swift; sourceTree = "<group>"; };
-		9F9DE8F113A0EC4F121B8D6B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/SettingsView.swift; sourceTree = "<group>"; };
-		55E321D8B620026FCF7344FD /* TimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/TimelineView.swift; sourceTree = "<group>"; };
+		9D7054ECF4EEBDAE8AB2E1E8 /* AuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthService.swift; sourceTree = "<group>"; };
+		F832788C261BCC598C822602 /* BackupCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupCoordinator.swift; sourceTree = "<group>"; };
+		1A090FDA3707CAB2A36E4E38 /* CleanupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanupService.swift; sourceTree = "<group>"; };
+		2BF2A3968495A85FEDCC928D /* CloudRestoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudRestoreService.swift; sourceTree = "<group>"; };
+		58ED1404B90F00ADDB78A574 /* CloudThumbnailLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudThumbnailLoader.swift; sourceTree = "<group>"; };
+		F75CE6AC1FED1402E691176F /* DownloadService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadService.swift; sourceTree = "<group>"; };
+		9924ED0FBD688CE7C3F4AF1C /* IncrementalSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IncrementalSyncService.swift; sourceTree = "<group>"; };
+		1E886D6FCA821127AB36AE2F /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
+		94CA916817991A842A9E602B /* MetadataReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataReader.swift; sourceTree = "<group>"; };
+		860E343E85ACE2C3328306D0 /* NetworkService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkService.swift; sourceTree = "<group>"; };
+		080CCB762B10E3C837CB3802 /* PauseFlag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PauseFlag.swift; sourceTree = "<group>"; };
+		57F4497CE3D73DF369D30525 /* PhotoExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoExporter.swift; sourceTree = "<group>"; };
+		0DFE651CD24282B7C2A0289F /* PhotoRestorer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoRestorer.swift; sourceTree = "<group>"; };
+		7BE51D17223E095B443E5C60 /* PhotosService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosService.swift; sourceTree = "<group>"; };
+		06B46E385C5DF1962ECE66E7 /* TransferHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferHistoryStore.swift; sourceTree = "<group>"; };
+		476B830082BE3D59C7D9F236 /* TransferService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferService.swift; sourceTree = "<group>"; };
+		D01D9E145B3C9050BCD657AD /* AlbumsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumsViewModel.swift; sourceTree = "<group>"; };
+		4026FA33266C2D665C9FEBAB /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		54FA4A8AE7FDC268BF674C81 /* DetailViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailViewModel.swift; sourceTree = "<group>"; };
+		7EA1C1E2D1F30A43992B2466 /* DownloadQueueViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadQueueViewModel.swift; sourceTree = "<group>"; };
+		0CFF0A6174A2CC192F58FB4A /* OnboardingViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingViewModel.swift; sourceTree = "<group>"; };
+		EA53E01FABB03678312710EA /* SettingsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewModel.swift; sourceTree = "<group>"; };
+		DE0870AA67480E945A092F57 /* AlbumsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumsView.swift; sourceTree = "<group>"; };
+		608E1342F895AC3F314D0DCB /* BackupQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupQueueView.swift; sourceTree = "<group>"; };
+		035294A4878962EBC2A0279E /* CleanupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanupView.swift; sourceTree = "<group>"; };
+		8114F3FC59BE8894734B1672 /* CloudAssetGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAssetGrid.swift; sourceTree = "<group>"; };
+		A79FA169AB30909EBBFD932B /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		FF28781F28DAB1E12579CA01 /* DSColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DSColor.swift; sourceTree = "<group>"; };
+		F340C1740A8D018F839C55D0 /* LivePhotoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePhotoView.swift; sourceTree = "<group>"; };
+		1B7C02005AC79730EA909E2B /* MultiSelect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiSelect.swift; sourceTree = "<group>"; };
+		33C2D7FA484C01047102AAE8 /* PhotoTile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoTile.swift; sourceTree = "<group>"; };
+		2A179BE5A90C48B7C1045E52 /* StatusBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBadge.swift; sourceTree = "<group>"; };
+		EE1E8F28EF46CAB187B7B6A5 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		20528AC27FDDF80BFD385211 /* DetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailView.swift; sourceTree = "<group>"; };
+		D40515DC48C5EE4E2ECF9AC0 /* DownloadQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadQueueView.swift; sourceTree = "<group>"; };
+		D65E5CAD701DA81631438C9E /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		9F9DE8F113A0EC4F121B8D6B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		86D55469C400DAF4B6779AAD /* SimilarPhotosView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimilarPhotosView.swift; sourceTree = "<group>"; };
+		55E321D8B620026FCF7344FD /* TimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineView.swift; sourceTree = "<group>"; };
 		07B6CAE0C358D7258E1211D3 /* APIErrorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIErrorTests.swift; sourceTree = "<group>"; };
 		BA836281C92E89CED186CBA1 /* BackupStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupStateTests.swift; sourceTree = "<group>"; };
 		060DC643FA1A0DACDE8E7286 /* HealthCheckTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthCheckTests.swift; sourceTree = "<group>"; };
@@ -109,7 +115,7 @@
 		5F113CBF92DB5F51503CEB33 /* RegisterRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegisterRequestTests.swift; sourceTree = "<group>"; };
 		52EA598728E0DBD00BBFCF24 /* BaBe.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BaBe.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2A1D4B575CE07EC22E1F85D5 /* BaBeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BaBeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		9086EB4FABCDA7AC931040E5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Resources/Assets.xcassets; sourceTree = "<group>"; };
+		9086EB4FABCDA7AC931040E5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		/* End PBXFileReference section */
 
 		/* Begin PBXFrameworksBuildPhase section */
@@ -177,6 +183,9 @@
 				75ACAEE435795409AF74EFDA /* PhotoBackupApp.swift */,
 				9D7054ECF4EEBDAE8AB2E1E8 /* AuthService.swift */,
 				F832788C261BCC598C822602 /* BackupCoordinator.swift */,
+				1A090FDA3707CAB2A36E4E38 /* CleanupService.swift */,
+				2BF2A3968495A85FEDCC928D /* CloudRestoreService.swift */,
+				58ED1404B90F00ADDB78A574 /* CloudThumbnailLoader.swift */,
 				F75CE6AC1FED1402E691176F /* DownloadService.swift */,
 				9924ED0FBD688CE7C3F4AF1C /* IncrementalSyncService.swift */,
 				1E886D6FCA821127AB36AE2F /* KeychainStore.swift */,
@@ -186,6 +195,7 @@
 				57F4497CE3D73DF369D30525 /* PhotoExporter.swift */,
 				0DFE651CD24282B7C2A0289F /* PhotoRestorer.swift */,
 				7BE51D17223E095B443E5C60 /* PhotosService.swift */,
+				06B46E385C5DF1962ECE66E7 /* TransferHistoryStore.swift */,
 				476B830082BE3D59C7D9F236 /* TransferService.swift */,
 				D01D9E145B3C9050BCD657AD /* AlbumsViewModel.swift */,
 				4026FA33266C2D665C9FEBAB /* AppState.swift */,
@@ -195,9 +205,12 @@
 				EA53E01FABB03678312710EA /* SettingsViewModel.swift */,
 				DE0870AA67480E945A092F57 /* AlbumsView.swift */,
 				608E1342F895AC3F314D0DCB /* BackupQueueView.swift */,
+				035294A4878962EBC2A0279E /* CleanupView.swift */,
+				8114F3FC59BE8894734B1672 /* CloudAssetGrid.swift */,
 				A79FA169AB30909EBBFD932B /* Components.swift */,
 				FF28781F28DAB1E12579CA01 /* DSColor.swift */,
 				F340C1740A8D018F839C55D0 /* LivePhotoView.swift */,
+				1B7C02005AC79730EA909E2B /* MultiSelect.swift */,
 				33C2D7FA484C01047102AAE8 /* PhotoTile.swift */,
 				2A179BE5A90C48B7C1045E52 /* StatusBadge.swift */,
 				EE1E8F28EF46CAB187B7B6A5 /* ContentView.swift */,
@@ -205,12 +218,8 @@
 				D40515DC48C5EE4E2ECF9AC0 /* DownloadQueueView.swift */,
 				D65E5CAD701DA81631438C9E /* OnboardingView.swift */,
 				9F9DE8F113A0EC4F121B8D6B /* SettingsView.swift */,
+				86D55469C400DAF4B6779AAD /* SimilarPhotosView.swift */,
 				55E321D8B620026FCF7344FD /* TimelineView.swift */,
-				4CD57D59219A40E56ED413D1 /* CloudRestoreService.swift */,
-				27A64AF750967761798B565E /* TransferHistoryStore.swift */,
-				1872997B4F44A133C0AFE7B0 /* CloudThumbnailLoader.swift */,
-				DC6A9865BA26804C6F3FBA7C /* MultiSelect.swift */,
-				D83E83901C18A61E2F090D3D /* CloudAssetGrid.swift */,
 				9086EB4FABCDA7AC931040E5 /* Assets.xcassets */,
 			);
 			path = PhotoBackupApp;
@@ -318,6 +327,9 @@
 				B5D3BEF3D92D7D38F18C629B /* PhotoBackupApp.swift in Sources */,
 				5EA06B700746BC2ED5A01815 /* AuthService.swift in Sources */,
 				29B023CD8C9FC253ABE4E365 /* BackupCoordinator.swift in Sources */,
+				EED17C20DB92810B4A1671EA /* CleanupService.swift in Sources */,
+				0A072D35639708ADB88D84F9 /* CloudRestoreService.swift in Sources */,
+				2B3EF5E1856DCDA787E0AB2E /* CloudThumbnailLoader.swift in Sources */,
 				7C57B3AA307089488AC9DE72 /* DownloadService.swift in Sources */,
 				E8E6313C47F8829409126BB6 /* IncrementalSyncService.swift in Sources */,
 				B675AB49BB79F4AE2D3C9272 /* KeychainStore.swift in Sources */,
@@ -327,6 +339,7 @@
 				07A9AF5E512ABCE91E28B704 /* PhotoExporter.swift in Sources */,
 				8006B90922EFBA3257E5EE73 /* PhotoRestorer.swift in Sources */,
 				68DB14D9E9B819D3BE976B5D /* PhotosService.swift in Sources */,
+				CFE64701286CDF26FB09FFB8 /* TransferHistoryStore.swift in Sources */,
 				EA8CD32E67781F2A2064C3F7 /* TransferService.swift in Sources */,
 				DFA76BBBF8FF716DFB721214 /* AlbumsViewModel.swift in Sources */,
 				24A3BA59639C8BC86F32100D /* AppState.swift in Sources */,
@@ -336,9 +349,12 @@
 				95E139D81772B583E7799A6C /* SettingsViewModel.swift in Sources */,
 				7714034E1319BB4F09F35C21 /* AlbumsView.swift in Sources */,
 				22763B7F79B35FEA2E4EFE5B /* BackupQueueView.swift in Sources */,
+				9AF6FAEFB7DC099B5CD3243D /* CleanupView.swift in Sources */,
+				6F3604D2F52DE6204722A763 /* CloudAssetGrid.swift in Sources */,
 				43C635E9DD9631ADF44575DA /* Components.swift in Sources */,
 				EFD48771A431BBD5E1588C73 /* DSColor.swift in Sources */,
 				EC095A0F437F460DA0DD8034 /* LivePhotoView.swift in Sources */,
+				519F01EC6E8A1B0B8E206D1E /* MultiSelect.swift in Sources */,
 				95E39DA7DE4BD96B20A48D9B /* PhotoTile.swift in Sources */,
 				FAE4B4D4C5D68E3A17529F42 /* StatusBadge.swift in Sources */,
 				7115BDB98F875E8F1AC89FFE /* ContentView.swift in Sources */,
@@ -346,12 +362,8 @@
 				312CDEFE1ADA98C651AAB97C /* DownloadQueueView.swift in Sources */,
 				5C74EC32996840A5A59ADC4D /* OnboardingView.swift in Sources */,
 				8B9D94DCB2AAB7758AA8A40B /* SettingsView.swift in Sources */,
+				040073ADB815CBA852DC93EC /* SimilarPhotosView.swift in Sources */,
 				DD470E0D33BA260A77FAA21B /* TimelineView.swift in Sources */,
-				0499DF1C9F96E4E349A914F8 /* CloudRestoreService.swift in Sources */,
-				C6F8E682B6E9E1DBD992947A /* TransferHistoryStore.swift in Sources */,
-				4FC20AF6DCA60E15AB6D1AD1 /* CloudThumbnailLoader.swift in Sources */,
-				E4585B2DD664D3F33A1056B9 /* MultiSelect.swift in Sources */,
-				C98F0681DECB3CD2BAB3B86E /* CloudAssetGrid.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -414,7 +426,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.personal.photobackup;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = $(TARGET_NAME);
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.9;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -434,7 +446,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.personal.photobackup;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = $(TARGET_NAME);
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.9;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -445,7 +457,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				PRODUCT_BUNDLE_IDENTIFIER = com.personal.photobackup.tests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = $(TARGET_NAME);
 				SWIFT_VERSION = 5.9;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 			};
@@ -455,7 +467,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				PRODUCT_BUNDLE_IDENTIFIER = com.personal.photobackup.tests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = $(TARGET_NAME);
 				SWIFT_VERSION = 5.9;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 			};
