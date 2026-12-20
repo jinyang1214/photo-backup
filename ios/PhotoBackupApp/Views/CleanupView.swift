@@ -192,7 +192,8 @@ struct DeviceCleanupView: View {
         .background(DSColor.background)
         .navigationTitle("清理设备")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
+        // 从组内逐张选择页返回时重新计算候选，删除后列表立即刷新。
+        .onAppear { Task { await load() } }
         .alert("确认释放", isPresented: $showConfirm) {
             Button("取消", role: .cancel) {}
             Button("释放 \(selectedCandidates.count) 张", role: .destructive) {
@@ -261,22 +262,38 @@ struct DeviceCleanupView: View {
             .disabled(items.isEmpty)
 
             if !items.isEmpty {
-                HStack(spacing: 4) {
-                    ForEach(items.prefix(4)) { item in
-                        CleanupThumb(localIdentifier: item.id, side: 56)
-                    }
-                    if items.count > 4 {
-                        ZStack {
-                            DSColor.placeholder
-                            Text("+\(items.count - 4)")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(DSColor.fg2)
+                // 点缩略图这一行进入组内网格，逐张勾选要清理的照片。
+                NavigationLink {
+                    GroupPhotoPickerView(app: app, group: group, items: items)
+                } label: {
+                    HStack(spacing: 4) {
+                        ForEach(items.prefix(4)) { item in
+                            CleanupThumb(localIdentifier: item.id, side: 56)
                         }
-                        .frame(width: 56, height: 56)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        if items.count > 4 {
+                            ZStack {
+                                DSColor.placeholder
+                                Text("+\(items.count - 4)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(DSColor.fg2)
+                            }
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                        Spacer(minLength: 0)
+                        VStack(spacing: 3) {
+                            Text("逐张选择")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DSColor.accent)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(DSColor.accent)
+                        }
+                        .padding(.leading, 6)
                     }
-                    Spacer(minLength: 0)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
         }
         .padding(14)
@@ -386,6 +403,179 @@ struct CleanupThumb: View {
                 localIdentifier: localIdentifier,
                 target: CGSize(width: side * 2, height: side * 2)
             )
+        }
+    }
+}
+
+// MARK: - 组内逐张选择清理
+
+/// 从「清理设备」的分组卡片点进来：网格展示该分组全部候选，逐张勾选要删的本机原片。
+/// 候选已由父页过滤为「云端已备份 + 保留最近30天」，这里只做选择与删除，云端备份不动。
+struct GroupPhotoPickerView: View {
+    @ObservedObject var app: AppState
+    let group: CleanupService.Group
+    let items: [CleanupService.Candidate]
+
+    @State private var selectedIDs: Set<String> = []
+    @State private var removedIDs: Set<String> = []
+    @State private var isWorking = false
+    @State private var showConfirm = false
+    @State private var alertMessage: String?
+
+    private var alertBinding: Binding<Bool> {
+        Binding(
+            get: { alertMessage != nil },
+            set: { if !$0 { alertMessage = nil } }
+        )
+    }
+
+    private var visibleItems: [CleanupService.Candidate] {
+        items.filter { !removedIDs.contains($0.id) }
+    }
+
+    private var selectedItems: [CleanupService.Candidate] {
+        visibleItems.filter { selectedIDs.contains($0.id) }
+    }
+
+    private var selectedBytes: Int64 { CleanupService.totalBytes(selectedItems) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if visibleItems.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 44))
+                        .foregroundStyle(DSColor.success)
+                    Text("这一组已经没有可清理的照片了")
+                        .font(.subheadline)
+                        .foregroundStyle(DSColor.fg2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                GeometryReader { geo in
+                    let side = PhotoGridSpec.side(for: geo.size.width)
+                    ScrollView {
+                        LazyVGrid(
+                            columns: PhotoGridSpec.columns(side: side),
+                            spacing: PhotoGridSpec.spacing
+                        ) {
+                            ForEach(visibleItems) { item in
+                                pickerCell(item: item, side: side)
+                            }
+                        }
+                        .padding(PhotoGridSpec.padding)
+                    }
+                }
+            }
+            bottomBar
+        }
+        .background(DSColor.background)
+        .navigationTitle(group.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(selectedIDs.count == visibleItems.count ? "取消全选" : "全选") {
+                    if selectedIDs.count == visibleItems.count {
+                        selectedIDs.removeAll()
+                    } else {
+                        selectedIDs = Set(visibleItems.map(\.id))
+                    }
+                }
+                .disabled(isWorking)
+            }
+        }
+        .alert("确认释放", isPresented: $showConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("删除 \(selectedItems.count) 张", role: .destructive) {
+                Task { await release() }
+            }
+        } message: {
+            Text("将从 iPhone 本机删除选中的 \(selectedItems.count) 张原片（约 \(CleanupHomeView.formatBytes(selectedBytes))）。云端备份完整保留，可随时在云空间查看和下载。")
+        }
+        .alert("清理结果", isPresented: alertBinding) {
+            Button("好", role: .cancel) { alertMessage = nil }
+        } message: {
+            Text(alertMessage ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private func pickerCell(item: CleanupService.Candidate, side: CGFloat) -> some View {
+        let selected = selectedIDs.contains(item.id)
+        ZStack(alignment: .topTrailing) {
+            CleanupThumb(localIdentifier: item.id, side: side)
+            if selected {
+                Color.black.opacity(0.24)
+                    .frame(width: side, height: side)
+                    .allowsHitTesting(false)
+            }
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(selected ? DSColor.accent : Color.white)
+                .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+                .padding(5)
+                .allowsHitTesting(false)
+        }
+        .frame(width: side, height: side)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !isWorking else { return }
+            if selectedIDs.contains(item.id) {
+                selectedIDs.remove(item.id)
+            } else {
+                selectedIDs.insert(item.id)
+            }
+        }
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                if isWorking { ProgressView().controlSize(.small) }
+                Text("已选 \(selectedItems.count) 张 · \(CleanupHomeView.formatBytes(selectedBytes))")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(DSColor.fg2)
+                Spacer(minLength: 0)
+                Text("云端备份保留")
+                    .font(.caption)
+                    .foregroundStyle(DSColor.meta)
+            }
+            Button {
+                showConfirm = true
+            } label: {
+                HStack {
+                    if isWorking { ProgressView().tint(.white) }
+                    Text(isWorking ? "正在释放…" : "释放选中的 \(selectedItems.count) 张")
+                        .fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity, minHeight: 46)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(DSColor.accent)
+            .disabled(isWorking || selectedItems.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    @MainActor
+    private func release() async {
+        let ids = Set(selectedItems.map(\.id))
+        guard !ids.isEmpty else { return }
+        isWorking = true
+        let result = await app.deleteLocalPhotos(ids)
+        isWorking = false
+        if result.succeeded > 0 {
+            removedIDs.formUnion(ids)
+            selectedIDs.subtract(ids)
+            alertMessage = "已释放 \(result.succeeded) 张" +
+                (result.failed > 0 ? "，\(result.failed) 张失败" : "") + "，云端备份不受影响。"
+        } else if let error = result.firstError {
+            alertMessage = "释放失败：\(error)"
+        } else {
+            alertMessage = "已取消，未删除任何照片。"
         }
     }
 }
