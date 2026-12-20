@@ -20,14 +20,36 @@ final class DetailViewModel: ObservableObject {
 
     private let network: NetworkService
     private let baseURL: String
-    private let assetID: String
+    /// 云空间资产 ID；仅本机（未备份）照片为 nil。
+    private let cloudAssetID: String?
+    /// 仅本机的照片快照（云空间页面为 nil）。
+    private let localPhoto: LocalPhoto?
     private var didLoad = false
 
+    /// 云空间资产详情（读服务端资源/校验）。
     init(assetID: String, baseURL: String, network: NetworkService = .shared) {
-        self.assetID = assetID
+        self.cloudAssetID = assetID
+        self.localPhoto = nil
         self.baseURL = baseURL
         self.network = network
     }
+
+    /// 仅本机（尚未备份到云空间）的照片：不请求服务端，只从系统相册取预览。
+    init(local: LocalPhoto, baseURL: String, network: NetworkService = .shared) {
+        self.cloudAssetID = nil
+        self.localPhoto = local
+        self.baseURL = baseURL
+        self.network = network
+    }
+
+    /// 仅本机模式：无云端资产与资源清单。
+    var isLocalOnly: Bool { cloudAssetID == nil }
+
+    /// 是否可从云空间删除（只有已备份的资产才有云端记录）。
+    var canDeleteFromCloud: Bool { cloudAssetID != nil }
+
+    /// 底部信息条展示的拍摄时间（云端资产优先，其次本机快照）。
+    var creationDate: Date? { asset?.creationDate ?? localPhoto?.creationDate }
 
     var state: BackupState {
         guard let asset else { return .detecting }
@@ -44,9 +66,14 @@ final class DetailViewModel: ObservableObject {
 
     /// 独立视频资产（mediaType == .video）：唯一必需资源是 .video。
     /// 详情页已持有资源清单，按类型判定即可；不依赖服务端新增字段、不触发 N+1。
+    /// 仅本机照片按本机 PHAsset 元数据判定。
     var isVideo: Bool {
-        resources.contains { $0.type == .video }
+        if let localPhoto { return localPhoto.isVideo }
+        return resources.contains { $0.type == .video }
     }
+
+    /// 仅本机模式下是否为实况照片。
+    var localIsLive: Bool { localPhoto?.isLive ?? false }
 
     /// 全屏翻页时同一页可能反复 onAppear（左右滑动回来）：只加载一次，避免重复请求闪烁。
     func loadIfNeeded() async {
@@ -61,20 +88,25 @@ final class DetailViewModel: ObservableObject {
             isLoading = false
             didLoad = true
         }
+        if let localPhoto {
+            await loadLocalPreview(localPhoto)
+            return
+        }
+        guard let cloudAssetID else { return }
         do {
-            let detail: Asset = try await network.request(baseURL: baseURL, path: "/assets/\(assetID)")
+            let detail: Asset = try await network.request(baseURL: baseURL, path: "/assets/\(cloudAssetID)")
             let list: ResourceListData = try await network.request(
-                baseURL: baseURL, path: "/assets/\(assetID)/resources"
+                baseURL: baseURL, path: "/assets/\(cloudAssetID)/resources"
             )
             asset = detail
             resources = list.resources
             integrity = computeIntegrity(detail)
             if detail.isLive {
-                await loadLivePhoto(for: detail)
+                await loadLivePhoto(localID: detail.localIdentifier)
                 // 实况加载失败（如本机已删/未本地化）时退回静态大图，避免详情页只剩占位块。
                 if livePhoto == nil { await loadStillPreview(for: detail) }
             } else if isVideo {
-                await loadVideoPreview(for: detail)
+                await loadVideoPreview(localID: detail.localIdentifier)
             } else {
                 await loadStillPreview(for: detail)
             }
@@ -83,9 +115,24 @@ final class DetailViewModel: ObservableObject {
         }
     }
 
+    /// 仅本机照片：实况 / 视频 / 静态图三路预览（只读显示，不触碰上传/还原链路）。
+    private func loadLocalPreview(_ photo: LocalPhoto) async {
+        if photo.isVideo {
+            await loadVideoPreview(localID: photo.id)
+        } else if photo.isLive {
+            await loadLivePhoto(localID: photo.id)
+            if livePhoto == nil { previewImage = await stillPreview(localID: photo.id) }
+        } else {
+            previewImage = await stillPreview(localID: photo.id)
+        }
+        if livePhoto == nil, videoPlayer == nil, previewImage == nil, errorMessage == nil {
+            errorMessage = "无法加载这张照片（可能已从本机相册删除）"
+        }
+    }
+
     /// 仅用于显示/播放：PHImageManager 返回系统缓存的 PHLivePhoto，不写回、不上传。
-    private func loadLivePhoto(for asset: Asset) async {
-        guard let localID = asset.localIdentifier,
+    private func loadLivePhoto(localID: String?) async {
+        guard let localID,
               let phAsset = PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil).firstObject
         else { return }
         let options = PHLivePhotoRequestOptions()
@@ -94,7 +141,7 @@ final class DetailViewModel: ObservableObject {
         let once = ResumeOnce()
         let result = await withCheckedContinuation { (c: CheckedContinuation<PHLivePhoto?, Never>) in
             PHImageManager.default().requestLivePhoto(
-                for: phAsset, targetSize: CGSize(width: 800, height: 800),
+                for: phAsset, targetSize: CGSize(width: 1200, height: 1200),
                 contentMode: .aspectFit, options: options
             ) { photo, _ in
                 // 结果回调可能多次触发（低清→高清/iCloud），只放行第一次，避免 continuation 二次 resume 闪退。
@@ -108,8 +155,12 @@ final class DetailViewModel: ObservableObject {
     /// 静态照片大图（仅显示）：ThumbnailLoader 经 PHImageManager 取本机系统缓存的大尺寸图，
     /// 不写回相册、不上传，原图字节链路仍只走 PHAssetResourceManager。
     private func loadStillPreview(for asset: Asset) async {
-        guard let localID = asset.localIdentifier else { return }
-        previewImage = await ThumbnailLoader.load(
+        previewImage = await stillPreview(localID: asset.localIdentifier)
+    }
+
+    private func stillPreview(localID: String?) async -> UIImage? {
+        guard let localID else { return nil }
+        return await ThumbnailLoader.load(
             localIdentifier: localID,
             target: CGSize(width: 1600, height: 1600),
             contentMode: .aspectFit
@@ -118,8 +169,8 @@ final class DetailViewModel: ObservableObject {
 
     /// 仅用于显示/播放：PHImageManager 返回系统缓存的 AVAsset（显示层），不写回、不上传。
     /// 视频资产用本机 PHAsset 元数据播放预览，服务端字节完全不参与渲染。
-    private func loadVideoPreview(for asset: Asset) async {
-        guard let localID = asset.localIdentifier,
+    private func loadVideoPreview(localID: String?) async {
+        guard let localID,
               let phAsset = PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil).firstObject,
               phAsset.mediaType == .video else { return }
         let options = PHVideoRequestOptions()
@@ -161,6 +212,20 @@ final class DetailViewModel: ObservableObject {
 
     func pauseVideoPlayback() {
         videoPlayer?.pause()
+    }
+
+    /// 从云空间删除当前资产（服务端 DELETE /assets/:id，成功后由 AppState 同步本地清单）。
+    func deleteFromCloud() async throws {
+        guard let cloudAssetID else { return }
+        struct DeletedResult: Decodable { let deleted: Bool }
+        let _: DeletedResult = try await network.request(
+            baseURL: baseURL, path: "/assets/\(cloudAssetID)", method: "DELETE"
+        )
+    }
+
+    /// 从 iPhone 相册删除原片（系统会弹确认框；云端备份不动）。
+    func deleteFromLibrary(localIdentifier: String) async throws {
+        try await PhotosService.deleteFromLibrary(localIdentifier: localIdentifier)
     }
 
     func retry(resource: Resource) async {

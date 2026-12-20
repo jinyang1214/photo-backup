@@ -37,6 +37,21 @@ func (s *AssetService) Get(ctx context.Context, deviceID, assetID string) (*mode
 	return a, nil
 }
 
+// Delete 从云空间删除资产：先做归属校验（404/403），再在同一事务内清理上传会话、资源与资产行。
+func (s *AssetService) Delete(ctx context.Context, deviceID, assetID string) *apperror.AppError {
+	a, appErr := s.Get(ctx, deviceID, assetID)
+	if appErr != nil {
+		return appErr
+	}
+	err := s.db.WithImmediate(ctx, func(q db.Querier) error {
+		return s.assets.Delete(ctx, q, a.ID)
+	})
+	if err != nil {
+		return apperror.Internal(err)
+	}
+	return nil
+}
+
 // List 按 since 游标增量拉取资产，nextCursor 为空串表示已拉完。
 func (s *AssetService) List(ctx context.Context, deviceID, since string, limit int) (*models.AssetListData, *apperror.AppError) {
 	normalized, err := utils.NormalizeISO(since)

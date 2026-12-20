@@ -62,6 +62,26 @@ final class PhotosService: ObservableObject {
         return assets
     }
 
+    /// 从系统相册删除照片/视频（系统会弹确认框）。只删本机原片，不影响云空间备份。
+    static func deleteFromLibrary(localIdentifier: String) async throws {
+        guard let phAsset = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil).firstObject else {
+            throw DeleteError.notFound
+        }
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.deleteAssets([phAsset] as NSArray)
+        }
+    }
+
+    enum DeleteError: LocalizedError {
+        case notFound
+
+        var errorDescription: String? {
+            switch self {
+            case .notFound: return "相册里找不到这张照片（可能已被删除）"
+            }
+        }
+    }
+
     /// 资产级元数据：写入服务端用于还原时显式回写 creationDate / location。
     func metadata(for asset: PHAsset) -> AssetMetadata {
         AssetMetadata(

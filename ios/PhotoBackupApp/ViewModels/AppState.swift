@@ -56,6 +56,29 @@ final class AppState: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.auth.handleUnauthorized() }
             .store(in: &cancellables)
+
+        // 全屏看图里删除云端资产成功：从清单移除并刷新统计（本机照片列表不动）。
+        NotificationCenter.default.publisher(for: .cloudAssetDeleted)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                guard let id = note.object as? String else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.assets.removeAll { $0.id == id }
+                    await self.loadStats()
+                }
+            }
+            .store(in: &cancellables)
+
+        // 全屏看图里删除本机相册原片成功：重新枚举本机照片快照。
+        NotificationCenter.default.publisher(for: .localPhotoDeleted)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshMediaTypes()
+                }
+            }
+            .store(in: &cancellables)
     }
 
     var baseURL: String { auth.baseURL }

@@ -48,6 +48,7 @@ func Register(engine *gin.Engine, deps Deps) {
 		authed.GET("/assets/:assetId", handlers.GetAsset(deps.Services.Asset))
 		authed.GET("/assets/:assetId/resources", handlers.ListResources(deps.Services.Asset))
 		authed.POST("/assets/:assetId/resources", handlers.RegisterResource(deps.Services.Resource))
+		authed.DELETE("/assets/:assetId", handlers.DeleteAsset(deps.Services.Asset))
 		authed.PATCH("/resources/:resourceId/complete", handlers.Complete(deps.Services.Complete))
 		authed.GET("/resources/:resourceId/content", handlers.Content(deps.Services.Content))
 		authed.GET("/manifest", handlers.Manifest(deps.Services.Manifest, deps.PageSize))

@@ -71,26 +71,33 @@ struct TimelineView: View {
 
     // MARK: - 顶部：本机 / 云空间
 
+    /// 本机 / 云空间切换：整块区域都可点（contentShape），用 onTapGesture 而非 Button，
+    /// 避免 SwiftUI 按钮在滚动容器/导航返回后被吞点击导致"点了没反应"。
     private var spaceTabs: some View {
-        HStack(spacing: 28) {
+        HStack(spacing: 0) {
             ForEach(Space.allCases, id: \.self) { item in
-                Button {
-                    space = item
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(item.title)
-                            .font(.system(size: 22, weight: space == item ? .bold : .regular))
-                            .foregroundStyle(space == item ? DSColor.fg : DSColor.meta)
-                        Capsule()
-                            .fill(space == item ? DSColor.accent : Color.clear)
-                            .frame(width: 24, height: 3)
-                    }
-                    .frame(minHeight: 44, alignment: .bottom)
+                let selected = space == item
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title)
+                        .font(.system(size: 22, weight: selected ? .bold : .regular))
+                        .foregroundStyle(selected ? DSColor.fg : DSColor.meta)
+                    Capsule()
+                        .fill(selected ? DSColor.accent : Color.clear)
+                        .frame(width: 24, height: 3)
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(space == item ? .isSelected : [])
+                .padding(.trailing, 28)
+                .padding(.top, 6)
+                .padding(.bottom, 4)
+                .frame(minHeight: 48, alignment: .bottomLeading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if space != item { space = item }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : [.isButton])
+                .accessibilityAction { space = item }
             }
-            Spacer()
+            Spacer(minLength: 0)
         }
     }
 
@@ -515,9 +522,12 @@ struct MonthDetailView: View {
                                 isVideo: app.isVideo(asset),
                                 side: PhotoGridSpec.side
                             ) {
+                                let items = cloudItems.map {
+                                    PhotoViewerItem(asset: $0, isVideo: app.isVideo($0))
+                                }
                                 NotificationCenter.default.post(
                                     name: .openAssetDetail,
-                                    object: AssetDetailTarget(ids: cloudItems.map(\.id), assetID: asset.id)
+                                    object: AssetDetailTarget(items: items, assetID: asset.id)
                                 )
                             }
                         }
@@ -569,11 +579,10 @@ struct LocalAlbumDetailView: View {
     }
 }
 
-/// 本机照片网格：固定 3 列、1:1 方格；已备份的走 P4 详情（云空间资产），仅本机的弹大图预览。
+/// 本机照片网格：固定 3 列、1:1 方格；点开统一进全屏看图（左右滑动，已备份带云端信息，未备份仅本机预览）。
 struct LocalPhotoGridView: View {
     @ObservedObject var app: AppState
     let photos: [LocalPhoto]
-    @State private var previewPhoto: LocalPhoto?
 
     var body: some View {
         ScrollView {
@@ -585,25 +594,23 @@ struct LocalPhotoGridView: View {
             .padding(PhotoGridSpec.padding)
         }
         .background(DSColor.background)
-        .sheet(item: $previewPhoto) { photo in
-            LocalPreviewSheet(photo: photo)
-        }
     }
 
     @MainActor
     private func open(_ photo: LocalPhoto) {
-        if let asset = app.assets.first(where: { $0.localIdentifier == photo.id }) {
-            // 全屏左右滑动按本机列表顺序切换（只包含已备份、有服务端资产的项）。
-            let ids = photos.compactMap { p in
-                app.assets.first(where: { $0.localIdentifier == p.id })?.id
+        // 本机空间：全部照片都能进全屏看图并按本机列表顺序左右滑动；
+        // 已备份的带云端资产信息（可看校验/文件信息），未备份的走仅本机预览（可删本机）。
+        let items = photos.map { p -> PhotoViewerItem in
+            if let asset = app.assets.first(where: { $0.localIdentifier == p.id }) {
+                return PhotoViewerItem(asset: asset, isVideo: p.isVideo)
             }
-            NotificationCenter.default.post(
-                name: .openAssetDetail,
-                object: AssetDetailTarget(ids: ids, assetID: asset.id)
-            )
-        } else {
-            previewPhoto = photo
+            return PhotoViewerItem(local: p)
         }
+        let targetID = items.first(where: { $0.localPhoto?.id == photo.id })?.id ?? photo.id
+        NotificationCenter.default.post(
+            name: .openAssetDetail,
+            object: AssetDetailTarget(items: items, assetID: targetID)
+        )
     }
 }
 
@@ -668,47 +675,11 @@ struct LocalPhotoTile: View {
     }
 }
 
-/// 仅本机（尚未备份到云空间）照片的大图预览，只读显示。
-struct LocalPreviewSheet: View {
-    let photo: LocalPhoto
-    @Environment(\.dismiss) private var dismiss
-    @State private var image: UIImage?
-
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                Color.black.ignoresSafeArea()
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                } else {
-                    ProgressView().tint(.white)
-                }
-            }
-            .navigationTitle(photo.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? "本机照片")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-            .task { await load() }
-        }
-    }
-
-    @MainActor
-    private func load() async {
-        guard image == nil else { return }
-        image = await ThumbnailLoader.load(
-            localIdentifier: photo.id,
-            target: CGSize(width: 1600, height: 1600),
-            contentMode: .aspectFit
-        )
-    }
-}
-
 extension Notification.Name {
     static let openAssetDetail = Notification.Name("openAssetDetail")
     static let openBackupQueue = Notification.Name("openBackupQueue")
+    /// 云空间资产删除成功（object = assetID）。
+    static let cloudAssetDeleted = Notification.Name("cloudAssetDeleted")
+    /// 本机相册原片删除成功（object = localIdentifier）。
+    static let localPhotoDeleted = Notification.Name("localPhotoDeleted")
 }

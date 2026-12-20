@@ -166,6 +166,21 @@ func (r AssetRepository) requiredResourceState(ctx context.Context, q db.Querier
 	return snapshots, rows.Err()
 }
 
+// Delete 物理删除资产及其上传会话、资源行（先子表后主表，保持引用完整）。
+// 仅删除数据库记录；内容寻址的 blob 可能被其他资源按 sha256 共用，不做物理清理。
+func (r AssetRepository) Delete(ctx context.Context, q db.Querier, assetID string) error {
+	if _, err := q.ExecContext(ctx,
+		"DELETE FROM upload_sessions WHERE resource_id IN (SELECT id FROM resources WHERE asset_id=?)",
+		assetID); err != nil {
+		return err
+	}
+	if _, err := q.ExecContext(ctx, "DELETE FROM resources WHERE asset_id=?", assetID); err != nil {
+		return err
+	}
+	_, err := q.ExecContext(ctx, "DELETE FROM assets WHERE id=?", assetID)
+	return err
+}
+
 // List 按 updated_at 游标增量拉取，返回下一页游标（空串表示已拉完）。
 func (r AssetRepository) List(ctx context.Context, q db.Querier, deviceID, since string, limit int) ([]models.Asset, string, error) {
 	rows, err := q.QueryContext(ctx,

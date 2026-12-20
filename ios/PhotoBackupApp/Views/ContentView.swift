@@ -27,9 +27,12 @@ private struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .openAssetDetail)) { output in
             if let target = output.object as? AssetDetailTarget {
-                selection = AssetSelection(id: target.assetID, ids: target.ids)
+                selection = AssetSelection(id: target.assetID, items: target.items)
             } else if let id = output.object as? String {
-                selection = AssetSelection(id: id, ids: [id])
+                // 兼容旧载荷：按云空间清单补齐条目。
+                if let asset = app.assets.first(where: { $0.id == id }) {
+                    selection = AssetSelection(id: id, items: [PhotoViewerItem(asset: asset, isVideo: app.isVideo(asset))])
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NetworkService.unauthorizedNotification)) { _ in
@@ -39,7 +42,7 @@ private struct RootView: View {
             tabSelection = 1
         }
         .fullScreenCover(item: $selection) { item in
-            PhotoDetailPager(ids: item.ids, initialID: item.id, baseURL: app.baseURL)
+            PhotoDetailPager(items: item.items, initialID: item.id, baseURL: app.baseURL)
         }
     }
 
@@ -103,11 +106,11 @@ private struct SettingsHost: View {
 
 struct AssetSelection: Identifiable {
     let id: String
-    var ids: [String] = []
+    var items: [PhotoViewerItem] = []
 }
 
-/// 「打开详情」通知载荷：当前浏览列表的全部资产 id（全屏左右滑动切换）+ 被点中的那个。
+/// 「打开详情」通知载荷：当前浏览列表的全部看图条目（全屏左右滑动切换）+ 被点中的那条 id。
 struct AssetDetailTarget {
-    let ids: [String]
+    let items: [PhotoViewerItem]
     let assetID: String
 }

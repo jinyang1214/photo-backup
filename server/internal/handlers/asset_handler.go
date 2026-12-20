@@ -32,6 +32,17 @@ func GetAsset(svc *services.AssetService) gin.HandlerFunc {
 	}
 }
 
+// DeleteAsset 处理 DELETE /assets/{assetId}：从云空间删除该资产（物理删除资源记录，不可恢复）。
+func DeleteAsset(svc *services.AssetService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if appErr := svc.Delete(c.Request.Context(), middleware.DeviceID(c), c.Param("assetId")); appErr != nil {
+			response.WriteAppError(c, appErr)
+			return
+		}
+		response.OK(c, gin.H{"deleted": true})
+	}
+}
+
 // ListResources 处理 GET /assets/{assetId}/resources。
 func ListResources(svc *services.AssetService) gin.HandlerFunc {
 	return func(c *gin.Context) {
