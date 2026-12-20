@@ -17,13 +17,20 @@ struct PhotoBackupApp: App {
             ContentView()
         }
         .onChange(of: scenePhase) { phase in
-            // 进入后台：申请一次系统后台任务，让未完成的备份有机会继续跑完。
+            // 进入后台：备份进行中时开启静音音频保活（锁屏也能继续传），并排队系统后台任务。
             if phase == .background {
+                if let main = BackupSession.main, main.isRunning, BackgroundKeepAlive.enabled {
+                    BackgroundKeepAlive.shared.start()
+                }
                 BackgroundBackupScheduler.scheduleIfNeeded()
             }
             if phase == .active {
+                // 回到前台不再需要保活；若上一轮是「后台时间到」自动暂停的，自动接着传剩余照片。
+                BackgroundKeepAlive.shared.stop()
                 NotificationCenter.default.post(name: .appDidBecomeActive, object: nil)
-                BackgroundBackupScheduler.scheduleIfNeeded()
+                if let main = BackupSession.main, main.isRunning, main.autoPausedForBackground {
+                    main.resume()
+                }
             }
         }
     }

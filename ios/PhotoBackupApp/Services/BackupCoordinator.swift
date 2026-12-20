@@ -44,7 +44,14 @@ private final class SendableBox<T>: @unchecked Sendable {
     init(_ value: T) { self.value = value }
 }
 
-/// 一键备份编排：前台运行、可暂停续跑（AC-14），不承诺锁屏后台全量。
+/// 前台主备份编排器的登记点：场景切换与系统后台任务需要拿到同一个实例续跑被打断的那一轮，
+/// 避免后台再 new 一个编排器导致同一张照片被两个会话同时上传。
+@MainActor
+enum BackupSession {
+    static weak var main: BackupCoordinator?
+}
+
+/// 一键备份编排：前台运行、可暂停续跑（AC-14）；锁屏后靠静音音频保活继续，被系统收回时优雅暂停等续传。
 /// 只把 PhotoExporter 导出的原始字节交给 TransferService，全程不解码、不重编码。
 @MainActor
 final class BackupCoordinator: ObservableObject {
@@ -64,10 +71,16 @@ final class BackupCoordinator: ObservableObject {
     /// 最近平滑出的上传速度（字节/秒）；仅在实际写入字节的回调里更新。
     @Published private(set) var speedBytesPerSecond: Double = 0
     @Published private(set) var lastByteAt: Date?
+    /// 因进入后台且系统收回后台时间而自动暂停（区别于用户手动暂停）；回到前台自动继续同一轮。
+    @Published private(set) var autoPausedForBackground = false
 
     /// 后台任务等待本轮结果时设置；前台 UI 不使用。只回调一次。
     var onRunFinished: (@MainActor (TransferRecord.Status) -> Void)?
-    /// 离开 App 后继续跑完本轮的 UIKit 后台任务；过期时主动停止，避免被系统杀掉。
+    /// 系统后台时间到、本轮被自动暂停时回调（后台运行器据此结束 BGTask）；只回调一次。
+    var onRunAutoPaused: (@MainActor () -> Void)?
+    /// 本轮备份记录 ID：后台自动暂停时补一条说明文案，恢复后沿用同一条记录。
+    private var currentRecordID: UUID?
+    /// 离开 App 后继续跑完本轮的 UIKit 后台任务；过期时结束它（有音频保活则继续跑，否则优雅暂停）。
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     private var paused = false
@@ -94,6 +107,7 @@ final class BackupCoordinator: ObservableObject {
         guard !isRunning else { return false }
         isRunning = true
         paused = false
+        autoPausedForBackground = false
         pauseFlag.set(false)
         isPaused = false
         completed = 0
@@ -108,8 +122,13 @@ final class BackupCoordinator: ObservableObject {
         runSucceeded = 0
         runFailed = 0
         beginBackgroundTaskIfNeeded()
+        // 若由后台任务（BGProcessingTask）拉起：立即开始静音保活，避免后台预算用尽就被挂起。
+        if BackgroundKeepAlive.enabled, UIApplication.shared.applicationState == .background {
+            BackgroundKeepAlive.shared.start()
+        }
         BackupLiveBridge.start(total: assets.count, target: Self.targetLabel(auth.effectiveUploadTarget))
         let recordID = TransferHistoryStore.shared.begin(kind: .backup, total: assets.count)
+        currentRecordID = recordID
 
         task = Task { [weak self] in
             guard let self else { return }
@@ -320,25 +339,64 @@ final class BackupCoordinator: ObservableObject {
     }
 
     func pause() {
+        autoPausedForBackground = false
         paused = true
         pauseFlag.set(true)
         isPaused = true
         speedBytesPerSecond = 0
         speedWindowStart = nil
         speedWindowBytes = 0
+        // 手动暂停后不再需要保活，让系统正常挂起。
+        BackgroundKeepAlive.shared.stop()
+        if let id = currentRecordID {
+            TransferHistoryStore.shared.update(id, detail: "已手动暂停，点「继续备份」接着传")
+        }
         BackupLiveBridge.update(
             phase: "已暂停", completed: self.completed, total: self.total,
             detail: "已暂停，可回到 App 继续", speed: "", failed: self.runFailed, force: true
         )
     }
 
+    /// 系统收回后台时间：不取消本轮，改为「自动暂停」并保留现场；回到前台或系统后台任务接管后继续同一轮。
+    /// 已完成的照片服务端已标 ready，即便进程随后被回收，下次备份也只会补传剩余项。
+    func pauseForBackground() {
+        guard isRunning, !isPaused else { return }
+        autoPausedForBackground = true
+        paused = true
+        pauseFlag.set(true)
+        isPaused = true
+        speedBytesPerSecond = 0
+        speedWindowStart = nil
+        speedWindowBytes = 0
+        BackgroundKeepAlive.shared.stop()
+        if let id = currentRecordID {
+            TransferHistoryStore.shared.update(id, detail: "后台时间到，已暂停 · 回到 App 自动继续")
+        }
+        BackupLiveBridge.update(
+            phase: "已暂停", completed: self.completed, total: self.total,
+            detail: "后台时间到，回 App 自动续传", speed: "", failed: self.runFailed, force: true
+        )
+        let callback = onRunAutoPaused
+        onRunAutoPaused = nil
+        callback?()
+    }
+
     func resume() {
+        autoPausedForBackground = false
         paused = false
         pauseFlag.set(false)
         isPaused = false
         speedBytesPerSecond = 0
         speedWindowStart = nil
         speedWindowBytes = 0
+        if let id = currentRecordID {
+            // update 的 detail 传 nil 表示不改动；传空串才是清空暂停说明。
+            TransferHistoryStore.shared.update(id, detail: "")
+        }
+        // 在后台被系统后台任务接管继续跑：重新开始静音保活，跑完即停。
+        if BackgroundKeepAlive.enabled, UIApplication.shared.applicationState == .background {
+            BackgroundKeepAlive.shared.start()
+        }
         BackupLiveBridge.update(
             phase: "备份中", completed: self.completed, total: self.total,
             detail: self.currentName, speed: "", failed: self.runFailed, force: true
@@ -424,10 +482,18 @@ final class BackupCoordinator: ObservableObject {
         guard backgroundTaskID == .invalid else { return }
         backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "BaBe 照片备份") { [weak self] in
             Task { @MainActor in
-                guard let self, self.isRunning else { return }
-                self.cancel()
+                self?.handleBackgroundTimeExpired()
             }
         }
+    }
+
+    /// UIKit 后台任务到期：必须先 endBackgroundTask 避免被系统强杀。
+    /// 静音保活正在播放时进程不会被挂起，继续跑；否则优雅暂停，等回前台或 BGProcessingTask 接管续传。
+    private func handleBackgroundTimeExpired() {
+        guard isRunning else { return }
+        endBackgroundTask()
+        guard !BackgroundKeepAlive.shared.isActive else { return }
+        pauseForBackground()
     }
 
     private func endBackgroundTask() {
@@ -438,6 +504,10 @@ final class BackupCoordinator: ObservableObject {
 
     private func finish() {
         endBackgroundTask()
+        BackgroundKeepAlive.shared.stop()
+        onRunAutoPaused = nil
+        currentRecordID = nil
+        autoPausedForBackground = false
         isRunning = false
         isPaused = false
         currentName = ""

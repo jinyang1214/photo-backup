@@ -51,6 +51,8 @@ final class AppState: ObservableObject {
         self.sync = resolvedSync
         self.network = network
         self.backup = BackupCoordinator(auth: resolvedAuth, photos: resolvedPhotos)
+        // 登记主备份器：场景切换 / 系统后台任务通过它续跑同一轮，避免重复起会话。
+        BackupSession.main = self.backup
 
         NotificationCenter.default.publisher(for: NetworkService.unauthorizedNotification)
             .receive(on: DispatchQueue.main)

@@ -61,6 +61,7 @@
 		A1C100000000000000000003 /* SimilarPhotosView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C1000000000000000000A3 /* SimilarPhotosView.swift */; };
 		A1C100000000000000000004 /* BackupLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C1000000000000000000A4 /* BackupLiveActivity.swift */; };
 		A1C100000000000000000005 /* BackgroundBackupScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C1000000000000000000A5 /* BackgroundBackupScheduler.swift */; };
+		A1C100000000000000000006 /* BackgroundKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C1000000000000000000A6 /* BackgroundKeepAlive.swift */; };
 		B2A1000000000000000000B1 /* BackupLiveAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A1000000000000000000F1 /* BackupLiveAttributes.swift */; };
 		B2A1000000000000000000B2 /* BackupLiveAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A1000000000000000000F1 /* BackupLiveAttributes.swift */; };
 		B2A1000000000000000000B3 /* BackupLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A1000000000000000000F2 /* BackupLiveActivityWidget.swift */; };
@@ -139,6 +140,7 @@
 		A1C1000000000000000000A3 /* SimilarPhotosView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/SimilarPhotosView.swift; sourceTree = "<group>"; };
 		A1C1000000000000000000A4 /* BackupLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BackupLiveActivity.swift; sourceTree = "<group>"; };
 		A1C1000000000000000000A5 /* BackgroundBackupScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BackgroundBackupScheduler.swift; sourceTree = "<group>"; };
+		A1C1000000000000000000A6 /* BackgroundKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BackgroundKeepAlive.swift; sourceTree = "<group>"; };
 		B2A1000000000000000000F1 /* BackupLiveAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/BackupLiveAttributes.swift; sourceTree = "<group>"; };
 		B2A1000000000000000000F2 /* BackupLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupLiveActivityWidget.swift; sourceTree = "<group>"; };
 		B2A1000000000000000000F3 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -270,6 +272,7 @@
 				A1C1000000000000000000A3 /* SimilarPhotosView.swift */,
 				A1C1000000000000000000A4 /* BackupLiveActivity.swift */,
 				A1C1000000000000000000A5 /* BackgroundBackupScheduler.swift */,
+				A1C1000000000000000000A6 /* BackgroundKeepAlive.swift */,
 				B2A1000000000000000000F1 /* BackupLiveAttributes.swift */,
 				9086EB4FABCDA7AC931040E5 /* Assets.xcassets */,
 			);
@@ -453,6 +456,7 @@
 				A1C100000000000000000003 /* SimilarPhotosView.swift in Sources */,
 				A1C100000000000000000004 /* BackupLiveActivity.swift in Sources */,
 				A1C100000000000000000005 /* BackgroundBackupScheduler.swift in Sources */,
+				A1C100000000000000000006 /* BackgroundKeepAlive.swift in Sources */,
 				B2A1000000000000000000B1 /* BackupLiveAttributes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -578,7 +582,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 29;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PhotoBackupLiveActivity/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
@@ -587,7 +591,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.8.5;
+				MARKETING_VERSION = 1.8.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.personal.photobackup.LiveActivity;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -602,7 +606,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 29;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PhotoBackupLiveActivity/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
@@ -611,7 +615,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.8.5;
+				MARKETING_VERSION = 1.8.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.personal.photobackup.LiveActivity;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

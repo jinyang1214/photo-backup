@@ -84,7 +84,7 @@ struct BackupQueueView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(DSColor.accent)
                         if backup.isPaused {
-                            Text("已暂停")
+                            Text(backup.autoPausedForBackground ? "后台时间到，已暂停 · 回 App 自动继续" : "已暂停")
                                 .foregroundStyle(DSColor.fg2)
                         } else if speed > 0 {
                             Text("当前速度 \(formattedSpeed(speed))")
@@ -194,10 +194,23 @@ struct BackupQueueView: View {
             Toggle("仅 WiFi 上传", isOn: .constant(true))
                 .disabled(true)
                 .accessibilityHint("MVP 固定仅 WiFi，避免消耗蜂窝流量")
-            Text("Focused Backup 自动备份在 Phase 2 开放，当前版本需手动触发；锁屏后不会继续全量上传。")
+            Text(backupFootnote)
                 .font(.caption)
                 .foregroundStyle(DSColor.fg2)
         }
+    }
+
+    /// 备份控制区说明：按当前运行/暂停状态与「锁屏后继续备份」设置给出准确预期。
+    private var backupFootnote: String {
+        if backup.isRunning, backup.isPaused {
+            return backup.autoPausedForBackground
+                ? "后台时间已到，本轮已自动暂停并保留进度；回到 App 会自动接着传剩余照片，系统后台任务也会补传。"
+                : "已手动暂停，点「继续备份」接着传。"
+        }
+        if BackgroundKeepAlive.enabled {
+            return "备份进行中可锁屏或切到其他 App 继续传（设置里「锁屏后继续备份」已开启），全部完成后自动停止；若被系统中断，回到 App 会从断点自动继续。"
+        }
+        return "已关闭「锁屏后继续备份」：切到后台约 30 秒后会暂停，回到 App 自动续传；可在 设置 → 备份范围 里开启。"
     }
 
     // MARK: - 备份 / 下载记录（替代原任务队列长列表）
@@ -242,10 +255,10 @@ struct BackupQueueView: View {
                         .font(.caption)
                         .foregroundStyle(DSColor.fg2)
                         .lineLimit(2)
-                    if let detail = record.detail, !detail.isEmpty, record.status != .running {
+                    if let detail = record.detail, !detail.isEmpty {
                         Text(detail)
                             .font(.caption2)
-                            .foregroundStyle(record.status == .completed ? DSColor.fg2 : DSColor.danger)
+                            .foregroundStyle((record.status == .completed || record.status == .running) ? DSColor.fg2 : DSColor.danger)
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
                     }
