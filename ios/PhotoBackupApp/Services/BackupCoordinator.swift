@@ -158,15 +158,8 @@ final class BackupCoordinator: ObservableObject {
                                 break
                             }
                             if Task.isCancelled { break }
-                            self.completed += 1
-                            if didFail { self.runFailed += 1 } else { self.runSucceeded += 1 }
-                            TransferHistoryStore.shared.update(
-                                recordID,
-                                completed: self.completed,
-                                succeeded: self.runSucceeded,
-                                failed: self.runFailed,
-                                bytes: self.sessionBytes
-                            )
+                            // 状态更新收敛到 MainActor 方法（addTask 闭包是非隔离上下文）。
+                            await self.recordOneDone(didFail: didFail, recordID: recordID)
                         }
                     }
                 }
@@ -198,6 +191,19 @@ final class BackupCoordinator: ObservableObject {
             self.finish()
         }
         return true
+    }
+
+    /// 单张完成后的计数与记录更新（MainActor 隔离，供非隔离的 addTask 闭包 await 调用）。
+    private func recordOneDone(didFail: Bool, recordID: UUID) {
+        self.completed += 1
+        if didFail { self.runFailed += 1 } else { self.runSucceeded += 1 }
+        TransferHistoryStore.shared.update(
+            recordID,
+            completed: self.completed,
+            succeeded: self.runSucceeded,
+            failed: self.runFailed,
+            bytes: self.sessionBytes
+        )
     }
 
     /// 处理单张照片（导出 → 上传 → 双写）。返回是否失败；取消时抛 CancellationError。
