@@ -1,21 +1,29 @@
 import SwiftUI
+import UIKit
 
-/// P6 设置：NAS 配置 / 备份范围 / 存储缓存 / 关于。范围铁律：未实现功能不呈现为可用。
+/// P6 设置：NAS 配置 / 备用云端（双活）/ 备份范围 / 存储缓存 / 关于。范围铁律：未实现功能不呈现为可用。
 struct SettingsView: View {
     @StateObject var vm: SettingsViewModel
     @ObservedObject var app: AppState
     @ObservedObject var auth: AuthService
+    @State private var backupAddress = ""
+    @State private var backupCode = ""
+    @State private var backupBusy = false
+    @State private var backupMessage: String?
+    @State private var backupMessageOK = false
 
     var body: some View {
         NavigationStack {
             List {
                 serverSection
+                backupCloudSection
                 backupScopeSection
                 storageSection
                 aboutSection
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.large)
+            .task { _ = await auth.probeBackupCloud() }
         }
     }
 
@@ -53,6 +61,79 @@ struct SettingsView: View {
                 .foregroundStyle(DSColor.danger)
                 .frame(minHeight: 44)
         }
+    }
+
+    /// 备用云端：同局域网第二台电脑，作为双活的第二份云端（备份时每张照片两台同时各写一份）。
+    private var backupCloudSection: some View {
+        Section("备用云端（局域网双活）") {
+            if auth.hasBackupCloud {
+                LabeledContent("备机地址", value: auth.backupBaseURL)
+                HStack(spacing: 8) {
+                    Image(systemName: auth.backupCloudOnline ? "checkmark.circle.fill" : "wifi.slash")
+                        .foregroundStyle(auth.backupCloudOnline ? DSColor.success : DSColor.fg2)
+                    Text(auth.backupCloudOnline ? "在线：备份时每张照片同时写入备机" : "离线：仅同步主机（备机仅家庭 Wi-Fi 可用）")
+                        .font(.caption)
+                        .foregroundStyle(DSColor.fg2)
+                    Spacer(minLength: 0)
+                    Button("检测") { Task { _ = await auth.probeBackupCloud() } }
+                        .frame(minHeight: 44)
+                }
+                Text("备机离线时照常备份主机；回到家庭 Wi-Fi 后再点一次「一键备份」会自动补齐备机缺的照片。")
+                    .font(.caption)
+                    .foregroundStyle(DSColor.fg2)
+                Button("移除备机", role: .destructive) {
+                    auth.removeBackupCloud()
+                    backupMessage = nil
+                }
+                .frame(minHeight: 44)
+            } else {
+                TextField("192.168.0.120:8080", text: $backupAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .frame(minHeight: 44)
+                SecureField("备机 6 位配对码", text: $backupCode)
+                    .keyboardType(.numberPad)
+                    .frame(minHeight: 44)
+                Button {
+                    Task { await connectBackupCloud() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if backupBusy { ProgressView() }
+                        Text(backupBusy ? "正在配对备机…" : "添加备机")
+                    }
+                    .frame(minHeight: 44)
+                }
+                .disabled(backupBusy || backupAddress.trimmingCharacters(in: .whitespaces).isEmpty || backupCode.count != 6)
+                if let backupMessage {
+                    Text(backupMessage)
+                        .font(.caption)
+                        .foregroundStyle(backupMessageOK ? DSColor.success : DSColor.danger)
+                }
+                Text("在第二台电脑运行「BaBe 备机云端」后，把窗口里显示的 6 位配对码填到这里；地址填第二台电脑的局域网地址（如 192.168.0.120:8080）。")
+                    .font(.caption)
+                    .foregroundStyle(DSColor.fg2)
+            }
+        }
+    }
+
+    private func connectBackupCloud() async {
+        backupBusy = true
+        backupMessage = nil
+        do {
+            try await auth.pairBackupCloud(
+                address: backupAddress,
+                pairCode: backupCode.trimmingCharacters(in: .whitespaces),
+                deviceName: UIDevice.current.name
+            )
+            backupMessageOK = true
+            backupMessage = "备机已配对：备份时每张照片会同时写入两台电脑"
+            backupCode = ""
+        } catch {
+            backupMessageOK = false
+            backupMessage = error.localizedDescription
+        }
+        backupBusy = false
     }
 
     private var backupScopeSection: some View {

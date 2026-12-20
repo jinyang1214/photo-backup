@@ -27,6 +27,83 @@ final class AuthService: ObservableObject {
     }
     @Published private(set) var isPaired: Bool = false
 
+    // MARK: - 备用云端（同局域网第二台电脑，双活双写）
+
+    /// 备机地址（仅局域网 http://<ip>:8080）；空串 = 未配置备机。
+    @Published private(set) var backupBaseURL: String = ""
+    @Published private(set) var backupDeviceId: String?
+    /// 备机最近一次探测是否可达（离线时不双写，仅同步主机）。
+    @Published private(set) var backupCloudOnline = false
+
+    private static let backupURLKey = "nas.backupBaseURL"
+    private static let backupDeviceKey = "auth.backupDeviceId"
+    private static let backupDeviceAccount = "backupDeviceId"
+    private static let backupTokenAccount = "backup"
+
+    var hasBackupCloud: Bool {
+        !backupBaseURL.isEmpty && KeychainStore.load(account: Self.backupTokenAccount) != nil
+    }
+
+    var backupToken: String? { KeychainStore.load(account: Self.backupTokenAccount) }
+
+    /// 备机地址规范化：局域网设备默认明文 http（主地址默认 https，二者独立）。
+    static func normalizeLAN(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return "" }
+        if !s.hasPrefix("http://") && !s.hasPrefix("https://") {
+            s = "http://" + s
+        }
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+
+    /// 配对备用云端：独立 token / deviceId，与主云端互不影响；主云端凭证与配对不动。
+    /// 备机服务端需在同一局域网且已启动（监听 8080）；地址形如 192.168.0.120:8080。
+    func pairBackupCloud(address rawAddress: String, pairCode: String, deviceName: String) async throws {
+        let address = Self.normalizeLAN(rawAddress)
+        guard !address.isEmpty, Self.isValidAddress(address) else {
+            throw APIError.badRequest("请填写有效的备机地址（如 192.168.0.120:8080）")
+        }
+        guard pairCode.count == 6, pairCode.allSatisfy(\.isNumber) else {
+            throw APIError.pairFailed("配对码需为 6 位数字")
+        }
+        // 先短超时探测可达性，避免地址填错时干等 60s 超时。
+        guard await network.probeLanUrls(baseURL: address, timeout: 1.5) != nil else {
+            throw APIError.transport("备机不可达：请确认第二台电脑已运行备机程序，且手机与它在同一 Wi-Fi")
+        }
+        let req = PairRequest(pairCode: pairCode, deviceName: deviceName, deviceId: backupDeviceId)
+        let data: PairData = try await network.requestWithoutAuth(
+            baseURL: address, path: "/auth/pair", method: "POST", body: req
+        )
+        try KeychainStore.save(token: data.token, account: Self.backupTokenAccount)
+        backupDeviceId = data.deviceId
+        UserDefaults.standard.set(data.deviceId, forKey: Self.backupDeviceKey)
+        try? KeychainStore.save(token: data.deviceId, account: Self.backupDeviceAccount)
+        backupBaseURL = address
+        UserDefaults.standard.set(address, forKey: Self.backupURLKey)
+        backupCloudOnline = true
+    }
+
+    /// 移除备机配置（只清备机 token 与地址，主云端不受影响；保留备机 deviceId 便于重配沿用同一设备）。
+    func removeBackupCloud() {
+        KeychainStore.delete(account: Self.backupTokenAccount)
+        UserDefaults.standard.removeObject(forKey: Self.backupURLKey)
+        backupBaseURL = ""
+        backupCloudOnline = false
+    }
+
+    /// 探测备机是否在线（局域网）；不可达只表示本次不双写，不视为错误。
+    @discardableResult
+    func probeBackupCloud() async -> Bool {
+        guard hasBackupCloud else {
+            if backupCloudOnline { backupCloudOnline = false }
+            return false
+        }
+        let online = await network.probeLanUrls(baseURL: backupBaseURL, timeout: 0.9) != nil
+        if backupCloudOnline != online { backupCloudOnline = online }
+        return online
+    }
+
     private enum Keys {
         static let baseURL = "nas.baseURL"
         static let primaryBaseURL = "nas.primaryBaseURL"
@@ -46,6 +123,9 @@ final class AuthService: ObservableObject {
         if storedPrimary.isEmpty && !storedActive.isEmpty {
             UserDefaults.standard.set(storedActive, forKey: Keys.primaryBaseURL)
         }
+        self.backupBaseURL = UserDefaults.standard.string(forKey: Self.backupURLKey) ?? ""
+        self.backupDeviceId = UserDefaults.standard.string(forKey: Self.backupDeviceKey)
+            ?? KeychainStore.load(account: Self.backupDeviceAccount)
         self.deviceId = UserDefaults.standard.string(forKey: Keys.deviceId)
             ?? KeychainStore.load(account: "deviceId")
         self.isPaired = KeychainStore.load() != nil

@@ -28,17 +28,22 @@ final class NetworkService {
 
     // MARK: - 业务端点（带鉴权）
 
+    /// - Parameter token: 显式传入时使用该凭证（如备用云端 token）且 401 不清主登录态；
+    ///   nil 时使用主云端 Keychain token，401 走全局登出通知。
     func request<T: Decodable>(
         baseURL: String,
         path: String,
         method: String = "GET",
         query: [URLQueryItem]? = nil,
-        body: (any Encodable)? = nil
+        body: (any Encodable)? = nil,
+        token explicitToken: String? = nil
     ) async throws -> T {
-        guard let token = KeychainStore.load() else { throw APIError.unauthorized }
+        let token = explicitToken ?? KeychainStore.load()
+        guard let token else { throw APIError.unauthorized }
         let (data, response) = try await send(
             baseURL: baseURL, path: "/api/v1" + path, method: method, query: query,
-            body: body, token: token, extraHeaders: nil
+            body: body, token: token, extraHeaders: nil,
+            interceptUnauthorized: explicitToken == nil
         )
         return try decodeEnvelope(data, response: response)
     }
@@ -106,11 +111,12 @@ final class NetworkService {
         absoluteURL: URL,
         method: String,
         headers: [String: String],
-        body: Data?
+        body: Data?,
+        token explicitToken: String? = nil
     ) async throws -> (Data, HTTPURLResponse) {
         var req = URLRequest(url: absoluteURL)
         req.httpMethod = method
-        if let token = KeychainStore.load() {
+        if let token = explicitToken ?? KeychainStore.load() {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         headers.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
@@ -121,7 +127,9 @@ final class NetworkService {
                 throw APIError.transport("响应不是 HTTP")
             }
             if http.statusCode == 401 {
-                NotificationCenter.default.post(name: Self.unauthorizedNotification, object: nil)
+                if explicitToken == nil {
+                    NotificationCenter.default.post(name: Self.unauthorizedNotification, object: nil)
+                }
                 throw APIError.unauthorized
             }
             return (data, http)

@@ -53,7 +53,7 @@ private struct RootView: View {
                 .tabItem {
                     Label("照片", systemImage: "calendar")
                 }
-            BackupQueueView(app: app)
+            BackupQueueView(app: app, auth: app.auth)
                 .tag(1)
                 .tabItem {
                     Label("备份", systemImage: "cloud.upload")

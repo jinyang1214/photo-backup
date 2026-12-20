@@ -3,6 +3,7 @@ import SwiftUI
 /// P2 备份状态 / 任务队列（核心页）：进度 + 控制 + 队列 + 校验报告入口。
 struct BackupQueueView: View {
     @ObservedObject var app: AppState
+    @ObservedObject var auth: AuthService
     @State private var showReport = false
 
     var body: some View {
@@ -22,7 +23,10 @@ struct BackupQueueView: View {
             .navigationTitle("备份")
             .navigationBarTitleDisplayMode(.large)
             .sheet(isPresented: $showReport) { reportSheet }
-            .task { await app.loadStats() }
+            .task {
+                await app.loadStats()
+                _ = await auth.probeBackupCloud()
+            }
         }
     }
 
@@ -49,9 +53,40 @@ struct BackupQueueView: View {
                     statCell("容量", formattedSize(stats.sizeBytes))
                 }
             }
+            if auth.hasBackupCloud {
+                HStack(spacing: 6) {
+                    Image(systemName: auth.backupCloudOnline ? "checkmark.circle.fill" : "wifi.slash")
+                        .font(.system(size: 14))
+                        .foregroundStyle(auth.backupCloudOnline ? DSColor.success : DSColor.fg2)
+                    Text(auth.backupCloudOnline
+                         ? "双活备机在线：每张照片同时写入主机和备机"
+                         : "备机离线（仅家庭 Wi-Fi 可用）：本次只同步主机")
+                        .font(.caption)
+                        .foregroundStyle(DSColor.fg2)
+                    Spacer(minLength: 0)
+                }
+            }
+            if let running = runningTitle {
+                Text(running)
+                    .font(.caption)
+                    .foregroundStyle(DSColor.accent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let err = app.backup.lastError {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(DSColor.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(16)
         .background(DSColor.surface, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var runningTitle: String? {
+        guard app.backup.isRunning else { return nil }
+        let prefix = app.backup.currentName.hasPrefix("备机") ? "正在写备机" : "正在写主机"
+        return "\(prefix) · \(app.backup.completed)/\(max(app.backup.total, 1))"
     }
 
     private func statCell(_ title: String, _ value: String) -> some View {

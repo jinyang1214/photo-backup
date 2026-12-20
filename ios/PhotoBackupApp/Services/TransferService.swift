@@ -43,11 +43,13 @@ final class TransferService {
     }
 
     /// 上传一个资产的必需资源（原样字节，来自 PhotoExporter）。
+    /// - Parameter token: 显式凭证（备用云端 token）；nil 用主云端 Keychain token。
     /// - Returns: 上传完成后服务端返回的最新资产汇总态。
     func upload(
         baseURL: String,
         assetId: String,
         exported: PhotoExporter.ExportResult,
+        token: String? = nil,
         onProgress: @escaping (UploadProgress) -> Void,
         shouldPause: @escaping () -> Bool
     ) async throws -> Asset {
@@ -78,7 +80,8 @@ final class TransferService {
                 baseURL: baseURL,
                 path: "/assets/\(assetId)/resources",
                 method: "POST",
-                body: register
+                body: register,
+                token: token
             )
 
             // 只有服务端资源已 ready 才可跳过；pending/uploading 的幂等命中必须继续续传并 complete，
@@ -102,6 +105,7 @@ final class TransferService {
                 size: resource.size,
                 resourceIndex: index,
                 resourceCount: total,
+                token: token,
                 onProgress: onProgress,
                 shouldPause: shouldPause
             )
@@ -111,13 +115,14 @@ final class TransferService {
                 baseURL: baseURL,
                 path: "/resources/\(result.resource.id)/complete",
                 method: "PATCH",
-                body: complete
+                body: complete,
+                token: token
             )
             _ = updated // 循环结束返回最后一次汇总态，调用方刷新列表即可
         }
 
         let final: Asset = try await network.request(
-            baseURL: baseURL, path: "/assets/\(assetId)", method: "GET"
+            baseURL: baseURL, path: "/assets/\(assetId)", method: "GET", token: token
         )
         return final
     }
@@ -128,10 +133,11 @@ final class TransferService {
         size: Int64,
         resourceIndex: Int,
         resourceCount: Int,
+        token: String? = nil,
         onProgress: @escaping (UploadProgress) -> Void,
         shouldPause: @escaping () -> Bool
     ) async throws {
-        var offset = try await queryOffset(uploadURL)
+        var offset = try await queryOffset(uploadURL, token: token)
         guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
             throw TransferError.checksumUnavailable
         }
@@ -156,7 +162,8 @@ final class TransferService {
                         "Content-Type": "application/offset+octet-stream",
                         "Tus-Resumable": "2.0.0"
                     ],
-                    body: chunk
+                    body: chunk,
+                    token: token
                 )
                 switch response.statusCode {
                 case 204:
@@ -169,7 +176,7 @@ final class TransferService {
                     // 409：重新 HEAD 对齐后重试，不覆盖已传字节。持续 409 说明状态异常，避免空转。
                     consecutiveFailures += 1
                     if consecutiveFailures > 8 { throw TransferError.offsetMismatch }
-                    offset = try await queryOffset(uploadURL)
+                    offset = try await queryOffset(uploadURL, token: token)
                 case 404:
                     throw TransferError.sessionExpired
                 default:
@@ -187,7 +194,7 @@ final class TransferService {
                 // HEAD 本身也可能被断线打断，失败时保留旧 offset 交给下一轮（PATCH 会得到 409 再对齐）。
                 let backoff = UInt64(min(consecutiveFailures, 3)) * 600_000_000
                 try? await Task.sleep(nanoseconds: backoff)
-                if let aligned = try? await queryOffset(uploadURL) { offset = aligned }
+                if let aligned = try? await queryOffset(uploadURL, token: token) { offset = aligned }
             }
 
             onProgress(UploadProgress(
@@ -197,9 +204,9 @@ final class TransferService {
         }
     }
 
-    private func queryOffset(_ url: URL) async throws -> Int64 {
+    private func queryOffset(_ url: URL, token: String? = nil) async throws -> Int64 {
         let (_, response) = try await network.tusRequest(
-            absoluteURL: url, method: "HEAD", headers: ["Tus-Resumable": "2.0.0"], body: nil
+            absoluteURL: url, method: "HEAD", headers: ["Tus-Resumable": "2.0.0"], body: nil, token: token
         )
         guard response.statusCode == 200,
               let offset = Int64(response.value(forHTTPHeaderField: "Upload-Offset") ?? "") else {
