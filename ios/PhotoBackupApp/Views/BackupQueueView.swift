@@ -246,7 +246,8 @@ struct BackupQueueView: View {
                         Text(detail)
                             .font(.caption2)
                             .foregroundStyle(record.status == .completed ? DSColor.fg2 : DSColor.danger)
-                            .lineLimit(2)
+                            .lineLimit(4)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)

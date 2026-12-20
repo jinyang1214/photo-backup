@@ -1,6 +1,34 @@
 import Foundation
 import Photos
 import CoreLocation
+import UniformTypeIdentifiers
+
+/// 串行化相册写入：同一时刻只允许一个 performChanges。
+/// 并发提交多个写入请求时 Photos 会随机返回 PHPhotosErrorDomain -1/3302。
+actor PhotoLibraryWriteGate {
+    static let shared = PhotoLibraryWriteGate()
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        if !busy {
+            busy = true
+            return
+        }
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            waiters.append(c)
+        }
+    }
+
+    func release() {
+        if waiters.isEmpty {
+            busy = false
+        } else {
+            let next = waiters.removeFirst()
+            next.resume()
+        }
+    }
+}
 
 /// 还原层：把服务端取回的原始字节用 PHAssetCreationRequest 原样写回相册。
 /// 不解码、不重编码、不生成新配对 UUID —— 配对标识随字节原样恢复。
@@ -80,39 +108,60 @@ enum PhotoRestorer {
             throw RestoreError.unsupportedCombination
         }
 
+        // 关键修复：临时文件原本是 .bin，Photos 按扩展名判类型会把资源当成 public.data 拒绝
+        // （报 PHPhotosErrorDomain -1）。写入前按文件头识别真实格式、改成正确后缀并显式带 UTI。
+        let preparedPhoto = try prepareResourceFile(input.photoURL)
+        var preparedVideo: (url: URL, uti: String)?
+        if let videoURL = input.pairedVideoURL {
+            preparedVideo = try prepareResourceFile(videoURL)
+        }
+
         let creationDate = input.creationDate
         let location = input.location
-        let photoFile = input.photoURL
-        let videoFile = input.pairedVideoURL
+        let photoFile = preparedPhoto.url
+        let photoUTI = preparedPhoto.uti
+        let videoFile = preparedVideo?.url
+        let videoUTI = preparedVideo?.uti
 
         final class PlaceholderBox { var id: String? }
         let box = PlaceholderBox()
 
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-            PHPhotoLibrary.shared().performChanges {
-                let request = PHAssetCreationRequest.forAsset()
+        await PhotoLibraryWriteGate.shared.acquire()
+        do {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                PHPhotoLibrary.shared().performChanges {
+                    let request = PHAssetCreationRequest.forAsset()
 
-                // 资产级属性显式回写（双保险：资源字节已含 EXIF，这里再写一次结构化元数据）。
-                request.creationDate = creationDate
-                request.location = location
+                    // 资产级属性显式回写（双保险：资源字节已含 EXIF，这里再写一次结构化元数据）。
+                    request.creationDate = creationDate
+                    request.location = location
 
-                let options = PHAssetResourceCreationOptions()
-                options.shouldMoveFile = false // 保留沙盒原件，失败可重试
-                request.addResource(with: .photo, fileURL: photoFile, options: options)
+                    let photoOptions = PHAssetResourceCreationOptions()
+                    photoOptions.shouldMoveFile = false // 保留沙盒原件，失败可重试
+                    photoOptions.uniformTypeIdentifier = photoUTI
+                    request.addResource(with: .photo, fileURL: photoFile, options: photoOptions)
 
-                if let videoFile {
-                    request.addResource(with: .pairedVideo, fileURL: videoFile, options: options)
-                }
-                box.id = request.placeholderForCreatedAsset?.localIdentifier
-            } completionHandler: { success, error in
-                if let error {
-                    c.resume(throwing: RestoreError.failed(error.localizedDescription))
-                } else if !success {
-                    c.resume(throwing: RestoreError.denied)
-                } else {
-                    c.resume()
+                    if let videoFile, let videoUTI {
+                        let videoOptions = PHAssetResourceCreationOptions()
+                        videoOptions.shouldMoveFile = false
+                        videoOptions.uniformTypeIdentifier = videoUTI
+                        request.addResource(with: .pairedVideo, fileURL: videoFile, options: videoOptions)
+                    }
+                    box.id = request.placeholderForCreatedAsset?.localIdentifier
+                } completionHandler: { success, error in
+                    if let error {
+                        c.resume(throwing: RestoreError.failed(describe(error)))
+                    } else if !success {
+                        c.resume(throwing: RestoreError.denied)
+                    } else {
+                        c.resume()
+                    }
                 }
             }
+            await PhotoLibraryWriteGate.shared.release()
+        } catch {
+            await PhotoLibraryWriteGate.shared.release()
+            throw error
         }
 
         _ = videoHash // 视频哈希已校验，此处仅保留变量供审计
@@ -130,32 +179,105 @@ enum PhotoRestorer {
         }
         guard canRestoreAsVideo() else { throw RestoreError.unsupportedCombination }
 
+        let prepared = try prepareResourceFile(input.videoURL)
         let creationDate = input.creationDate
         let location = input.location
-        let videoFile = input.videoURL
+        let videoFile = prepared.url
+        let videoUTI = prepared.uti
 
         final class PlaceholderBox { var id: String? }
         let box = PlaceholderBox()
 
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-            PHPhotoLibrary.shared().performChanges {
-                let request = PHAssetCreationRequest.forAsset()
-                request.creationDate = creationDate
-                request.location = location
-                let options = PHAssetResourceCreationOptions()
-                options.shouldMoveFile = false // 保留沙盒原件，失败可重试
-                request.addResource(with: .video, fileURL: videoFile, options: options)
-                box.id = request.placeholderForCreatedAsset?.localIdentifier
-            } completionHandler: { success, error in
-                if let error {
-                    c.resume(throwing: RestoreError.failed(error.localizedDescription))
-                } else if !success {
-                    c.resume(throwing: RestoreError.denied)
-                } else {
-                    c.resume()
+        await PhotoLibraryWriteGate.shared.acquire()
+        do {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                PHPhotoLibrary.shared().performChanges {
+                    let request = PHAssetCreationRequest.forAsset()
+                    request.creationDate = creationDate
+                    request.location = location
+                    let options = PHAssetResourceCreationOptions()
+                    options.shouldMoveFile = false // 保留沙盒原件，失败可重试
+                    options.uniformTypeIdentifier = videoUTI
+                    request.addResource(with: .video, fileURL: videoFile, options: options)
+                    box.id = request.placeholderForCreatedAsset?.localIdentifier
+                } completionHandler: { success, error in
+                    if let error {
+                        c.resume(throwing: RestoreError.failed(describe(error)))
+                    } else if !success {
+                        c.resume(throwing: RestoreError.denied)
+                    } else {
+                        c.resume()
+                    }
                 }
             }
+            await PhotoLibraryWriteGate.shared.release()
+        } catch {
+            await PhotoLibraryWriteGate.shared.release()
+            throw error
         }
         return box.id ?? ""
+    }
+
+    // MARK: - 文件格式识别与错误描述
+
+    /// 按文件头识别真实类型：改名为正确后缀并返回显式 UTI（Photos 不再靠 .bin 猜类型）。
+    private static func prepareResourceFile(_ url: URL) throws -> (url: URL, uti: String) {
+        let fmt = detectFormat(url)
+        var ext = url.pathExtension.lowercased()
+        if ext == "jpeg" { ext = "jpg" }
+        if ext == fmt.ext {
+            return (url, fmt.uti)
+        }
+        let base = url.deletingPathExtension().lastPathComponent
+        let dest = url.deletingLastPathComponent().appendingPathComponent(base + "." + fmt.ext)
+        if FileManager.default.fileExists(atPath: dest.path) {
+            try FileManager.default.removeItem(at: dest)
+        }
+        try FileManager.default.moveItem(at: url, to: dest)
+        return (dest, fmt.uti)
+    }
+
+    private static func detectFormat(_ url: URL) -> (uti: String, ext: String) {
+        let header = readHeader(url)
+        let b = [UInt8](header)
+        if b.count >= 8, b[0] == 0x89, b[1] == 0x50, b[2] == 0x4E, b[3] == 0x47 {
+            return (UTType.png.identifier, "png")
+        }
+        if b.count >= 3, b[0] == 0xFF, b[1] == 0xD8, b[2] == 0xFF {
+            return (UTType.jpeg.identifier, "jpg")
+        }
+        if b.count >= 12, b[4] == 0x66, b[5] == 0x74, b[6] == 0x79, b[7] == 0x70 {
+            let brand = String(bytes: b[8..<12], encoding: .ascii) ?? ""
+            switch brand {
+            case "qt  ":
+                return (UTType.quickTimeMovie.identifier, "mov")
+            case "heic", "heix", "hevc", "hevx":
+                return (UTType.heic.identifier, "heic")
+            case "mif1", "msf1":
+                return (UTType.heif.identifier, "heif")
+            default:
+                return (UTType.mpeg4Movie.identifier, "mp4")
+            }
+        }
+        return (UTType.data.identifier, "bin")
+    }
+
+    private static func readHeader(_ url: URL, count: Int = 16) -> Data {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return Data() }
+        defer { try? fh.close() }
+        if let data = try? fh.read(upToCount: count) {
+            return data ?? Data()
+        }
+        return Data()
+    }
+
+    /// 错误描述以系统域名+错误码开头，避免界面截断后看不到关键信息。
+    private static func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        var text = "\(ns.domain) \(ns.code) · \(ns.localizedDescription)"
+        if let under = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += "（底层 \(under.domain) \(under.code)）"
+        }
+        return text
     }
 }
