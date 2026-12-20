@@ -1,6 +1,48 @@
 import Foundation
 import Photos
 
+/// 同时上传的照片张数（并发 worker 数）。1 = 串行（与旧行为一致）；默认 2；范围 1...4。
+/// 集中定义，避免设置页与备份循环各写一份魔法数字。
+enum BackupConcurrency {
+    static let defaultsKey = "backup.concurrency"
+    static let defaultValue = 2
+    static let min = 1
+    static let max = 4
+
+    static func sanitize(_ value: Int) -> Int {
+        Swift.min(max, Swift.max(min, value))
+    }
+
+    /// 读取用户设置；key 不存在时返回默认值（integer(forKey:) 缺失会返回 0，需区分）。
+    static func current() -> Int {
+        guard UserDefaults.standard.object(forKey: defaultsKey) != nil else { return defaultValue }
+        return sanitize(UserDefaults.standard.integer(forKey: defaultsKey))
+    }
+}
+
+/// 并发取号器：worker 从共享游标领取下标，保证每张照片只被处理一次。
+/// worker 均在 MainActor 上执行，这里仍用锁兜底，方便未来切到非隔离 worker。
+private final class TaskCursor: @unchecked Sendable {
+    private let lock = NSLock()
+    private var next = 0
+    private let total: Int
+    init(total: Int) { self.total = total }
+    func take() -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard next < total else { return nil }
+        let index = next
+        next += 1
+        return index
+    }
+}
+
+/// 供并发闭包承载的单一可变值（如双写模式的备机在线标志）。访问点都在 MainActor。
+private final class SendableBox<T>: @unchecked Sendable {
+    var value: T
+    init(_ value: T) { self.value = value }
+}
+
 /// 一键备份编排：前台运行、可暂停续跑（AC-14），不承诺锁屏后台全量。
 /// 只把 PhotoExporter 导出的原始字节交给 TransferService，全程不解码、不重编码。
 @MainActor
@@ -87,106 +129,48 @@ final class BackupCoordinator: ObservableObject {
             }
 
             let dir = self.tempDirectory()
-            for (index, asset) in assets.enumerated() {
-                if Task.isCancelled { break }
-                while self.paused {
-                    try? await Task.sleep(nanoseconds: 200_000_000)
-                    if Task.isCancelled { break }
-                }
-                if Task.isCancelled { break }
+            // 并发张数：1 张 = 单 worker，行为与旧串行一致；其余按设置并行取任务。
+            // 所有 worker 都在 MainActor 上执行（本 Task 继承 MainActor），await 期间让出主线程，
+            // 于是网络/磁盘等待可以重叠，而 completed/计数/速度等状态更新天然串行、无需加锁。
+            let workers = max(1, min(BackupConcurrency.current(), assets.count))
+            let cursor = TaskCursor(total: assets.count)
+            let backupOnlineBox = SendableBox(backupOnline)
 
-                await MainActor.run {
-                    self.currentName = target == .backupOnly ? "备机 准备原图…" : "主机 准备原图…"
-                }
-                var didFail = false
-                do {
-                    let exported = try await PhotoExporter.export(asset: asset, into: dir)
-                    // 每张导出完成后立即删除本机临时原片（无论成功/失败/取消），避免临时缓存越积越大。
-                    defer {
-                        for exportedResource in exported.resources {
-                            try? FileManager.default.removeItem(at: exportedResource.fileURL)
-                        }
-                    }
-                    let assetId = TransferService.deterministicAssetID(for: asset.localIdentifier)
-
-                    if target == .backupOnly {
-                        // 只写备机（家中电脑）：备机是唯一存储，不写公司主机。
-                        guard let backupToken = self.auth.backupToken else {
-                            throw TransferService.TransferError.backupNotConfigured
-                        }
-                        let updated = try await self.transfer.upload(
-                            baseURL: self.auth.backupBaseURL,
-                            assetId: assetId,
-                            exported: exported,
-                            token: backupToken
-                        ) { [weak self] progress in
-                            Task { @MainActor in
-                                self?.noteTransferred(progress.deltaBytes)
-                                self?.currentName = "备机 资源 \(progress.resourceIndex)/\(progress.resourceCount) · \(Int(progress.fraction * 100))%"
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<workers {
+                    group.addTask {
+                        while !Task.isCancelled {
+                            guard let index = cursor.take() else { break }
+                            // 暂停时原地等待，恢复后继续处理领到的这张（复用线程安全 pauseFlag）。
+                            while self.pauseFlag.isPaused {
+                                if Task.isCancelled { break }
+                                try? await Task.sleep(nanoseconds: 200_000_000)
                             }
-                        } shouldPause: { [weak flag = self.pauseFlag] in
-                            flag?.isPaused ?? false
-                        }
-                        self.trackPartial(assetId: assetId, status: updated.status)
-                    } else {
-                        // 主机写入（仅主机 / 双写）。
-                        let updated = try await self.transfer.upload(
-                            baseURL: self.auth.baseURL,
-                            assetId: assetId,
-                            exported: exported
-                        ) { [weak self] progress in
-                            Task { @MainActor in
-                                self?.noteTransferred(progress.deltaBytes)
-                                self?.currentName = "主机 资源 \(progress.resourceIndex)/\(progress.resourceCount) · \(Int(progress.fraction * 100))%"
-                            }
-                        } shouldPause: { [weak flag = self.pauseFlag] in
-                            flag?.isPaused ?? false
-                        }
-                        self.trackPartial(assetId: assetId, status: updated.status)
-
-                        // 双活模式：同一份导出字节再写入备机（独立 token/地址，局域网直连）。
-                        if target == .both, backupOnline, let backupToken = self.auth.backupToken {
+                            if Task.isCancelled { break }
+                            let didFail: Bool
                             do {
-                                _ = try await self.transfer.upload(
-                                    baseURL: self.auth.backupBaseURL,
-                                    assetId: assetId,
-                                    exported: exported,
-                                    token: backupToken
-                                ) { [weak self] progress in
-                                    Task { @MainActor in
-                                        self?.noteTransferred(progress.deltaBytes)
-                                        self?.currentName = "备机 资源 \(progress.resourceIndex)/\(progress.resourceCount) · \(Int(progress.fraction * 100))%"
-                                    }
-                                } shouldPause: { [weak flag = self.pauseFlag] in
-                                    flag?.isPaused ?? false
-                                }
-                            } catch is CancellationError {
-                                throw CancellationError()
+                                didFail = try await self.processOne(
+                                    assets[index], target: target,
+                                    backupOnline: backupOnlineBox, dir: dir
+                                )
                             } catch {
-                                // 主机已成功，备机失败不丢数据：计数并提示，再点备份即可补写（服务端 dedup 会跳过已就绪资源）。
-                                self.backupFailures += 1
-                                self.lastError = "主机已备份，备机同步失败：\(error.localizedDescription)"
-                                backupOnline = false
+                                // 取消或异常中断该 worker；其余 worker 继续，外层按 Task.isCancelled 判定取消。
+                                break
                             }
+                            if Task.isCancelled { break }
+                            self.completed += 1
+                            if didFail { self.runFailed += 1 } else { self.runSucceeded += 1 }
+                            TransferHistoryStore.shared.update(
+                                recordID,
+                                completed: self.completed,
+                                succeeded: self.runSucceeded,
+                                failed: self.runFailed,
+                                bytes: self.sessionBytes
+                            )
                         }
                     }
-                } catch is CancellationError {
-                    break
-                } catch {
-                    didFail = true
-                    self.lastError = error.localizedDescription
                 }
-                await MainActor.run {
-                    self.completed = index + 1
-                    if didFail { self.runFailed += 1 } else { self.runSucceeded += 1 }
-                    TransferHistoryStore.shared.update(
-                        recordID,
-                        completed: self.completed,
-                        succeeded: self.runSucceeded,
-                        failed: self.runFailed,
-                        bytes: self.sessionBytes
-                    )
-                }
+                await group.waitForAll()
             }
             let wasCancelled = Task.isCancelled
             let finalStatus: TransferRecord.Status
@@ -214,6 +198,96 @@ final class BackupCoordinator: ObservableObject {
             self.finish()
         }
         return true
+    }
+
+    /// 处理单张照片（导出 → 上传 → 双写）。返回是否失败；取消时抛 CancellationError。
+    /// 在 MainActor 上执行，被并发 worker 调用；共享状态更新都在 worker 侧串行完成。
+    private func processOne(
+        _ asset: PHAsset,
+        target: UploadTarget,
+        backupOnline: SendableBox<Bool>,
+        dir: URL
+    ) async throws -> Bool {
+        self.currentName = target == .backupOnly ? "备机 准备原图…" : "主机 准备原图…"
+        var didFail = false
+        do {
+            let exported = try await PhotoExporter.export(asset: asset, into: dir)
+            // 每张导出完成后立即删除本机临时原片（无论成功/失败/取消），避免临时缓存越积越大。
+            defer {
+                for exportedResource in exported.resources {
+                    try? FileManager.default.removeItem(at: exportedResource.fileURL)
+                }
+            }
+            let assetId = TransferService.deterministicAssetID(for: asset.localIdentifier)
+
+            if target == .backupOnly {
+                // 只写备机（家中电脑）：备机是唯一存储，不写公司主机。
+                guard let backupToken = self.auth.backupToken else {
+                    throw TransferService.TransferError.backupNotConfigured
+                }
+                let updated = try await self.transfer.upload(
+                    baseURL: self.auth.backupBaseURL,
+                    assetId: assetId,
+                    exported: exported,
+                    token: backupToken
+                ) { [weak self] progress in
+                    Task { @MainActor in
+                        self?.noteTransferred(progress.deltaBytes)
+                        self?.currentName = "备机 资源 \(progress.resourceIndex)/\(progress.resourceCount) · \(Int(progress.fraction * 100))%"
+                    }
+                } shouldPause: { [weak flag = self.pauseFlag] in
+                    flag?.isPaused ?? false
+                }
+                self.trackPartial(assetId: assetId, status: updated.status)
+            } else {
+                // 主机写入（仅主机 / 双写）。
+                let updated = try await self.transfer.upload(
+                    baseURL: self.auth.baseURL,
+                    assetId: assetId,
+                    exported: exported
+                ) { [weak self] progress in
+                    Task { @MainActor in
+                        self?.noteTransferred(progress.deltaBytes)
+                        self?.currentName = "主机 资源 \(progress.resourceIndex)/\(progress.resourceCount) · \(Int(progress.fraction * 100))%"
+                    }
+                } shouldPause: { [weak flag = self.pauseFlag] in
+                    flag?.isPaused ?? false
+                }
+                self.trackPartial(assetId: assetId, status: updated.status)
+
+                // 双活模式：同一份导出字节再写入备机（独立 token/地址，局域网直连）。
+                if target == .both, backupOnline.value, let backupToken = self.auth.backupToken {
+                    do {
+                        _ = try await self.transfer.upload(
+                            baseURL: self.auth.backupBaseURL,
+                            assetId: assetId,
+                            exported: exported,
+                            token: backupToken
+                        ) { [weak self] progress in
+                            Task { @MainActor in
+                                self?.noteTransferred(progress.deltaBytes)
+                                self?.currentName = "备机 资源 \(progress.resourceIndex)/\(progress.resourceCount) · \(Int(progress.fraction * 100))%"
+                            }
+                        } shouldPause: { [weak flag = self.pauseFlag] in
+                            flag?.isPaused ?? false
+                        }
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        // 主机已成功，备机失败不丢数据：计数并提示，再点备份即可补写（服务端 dedup 会跳过已就绪资源）。
+                        self.backupFailures += 1
+                        self.lastError = "主机已备份，备机同步失败：\(error.localizedDescription)"
+                        backupOnline.value = false
+                    }
+                }
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            didFail = true
+            self.lastError = error.localizedDescription
+        }
+        return didFail
     }
 
     private func trackPartial(assetId: String, status: AssetStatus) {

@@ -172,6 +172,14 @@ struct SettingsView: View {
     private var backupScopeSection: some View {
         Section("备份范围") {
             Toggle("仅 WiFi 上传", isOn: $vm.wifiOnly)
+            Picker("同时上传张数", selection: $vm.concurrency) {
+                ForEach(BackupConcurrency.min...BackupConcurrency.max, id: \.self) { n in
+                    Text(concurrencyLabel(n)).tag(n)
+                }
+            }
+            Text("同时上传多张可更快，但临时原图占用也更大。1 张 = 逐张串行，最省内存。")
+                .font(.caption)
+                .foregroundStyle(DSColor.fg2)
             LabeledContent("原图画质", value: "原图（不可降质）")
             LabeledContent("Live 完整备份", value: "开启")
             HStack {
@@ -180,6 +188,15 @@ struct SettingsView: View {
                 Spacer()
                 Text("暂未开放").font(.caption).foregroundStyle(DSColor.fg2)
             }
+        }
+    }
+
+    private func concurrencyLabel(_ n: Int) -> String {
+        switch n {
+        case 1: return "1 张（串行 · 最省内存）"
+        case 2: return "2 张（默认）"
+        case 3: return "3 张"
+        default: return "4 张（最快 · 占用最高）"
         }
     }
 
