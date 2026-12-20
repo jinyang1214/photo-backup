@@ -8,7 +8,7 @@ final class TransferService {
     static let shared = TransferService()
 
     private let network: NetworkService
-    private let chunkSize: Int64 = 8 * 1024 * 1024 // 8MB，家庭 Wi-Fi 最优（架构 2.4）
+    private let chunkSize: Int64 = 2 * 1024 * 1024 // 2MB：远程/中继链路下单请求耗时短，断线重试代价小
 
     init(network: NetworkService = .shared) {
         self.network = network
@@ -27,6 +27,7 @@ final class TransferService {
         case offsetMismatch
         case sessionExpired
         case checksumUnavailable
+        case uploadFailed(Int)
 
         var errorDescription: String? {
             switch self {
@@ -34,6 +35,7 @@ final class TransferService {
             case .offsetMismatch: return "上传偏移量冲突"
             case .sessionExpired: return "上传会话已过期，请重新登记资源"
             case .checksumUnavailable: return "无法计算文件校验和"
+            case .uploadFailed(let code): return "上传失败（HTTP \(code)）"
             }
         }
     }
@@ -77,7 +79,9 @@ final class TransferService {
                 body: register
             )
 
-            if result.dedup {
+            // 只有服务端资源已 ready 才可跳过；pending/uploading 的幂等命中必须继续续传并 complete，
+            // 否则中断的上传永远卡在 9/11（服务端幂等返回 dedup=true + 现有会话地址）。
+            if result.dedup && result.resource.status == .ready {
                 onProgress(UploadProgress(
                     resourceIndex: index + 1, resourceCount: total,
                     offset: resource.size, total: resource.size
@@ -139,25 +143,48 @@ final class TransferService {
                 throw TransferError.checksumUnavailable
             }
 
-            do {
-                let (_, response) = try await network.tusRequest(
-                    absoluteURL: uploadURL,
-                    method: "PATCH",
-                    headers: [
-                        "Upload-Offset": String(offset),
-                        "Content-Type": "application/offset+octet-stream",
-                        "Tus-Resumable": "2.0.0"
-                    ],
-                    body: chunk
-                )
-                guard response.statusCode == 204,
-                      let newOffset = Int64(response.value(forHTTPHeaderField: "Upload-Offset") ?? "") else {
-                    throw TransferError.offsetMismatch
+            var attempt = 0
+            chunkLoop: while true {
+                if shouldPause() { throw CancellationError() }
+                do {
+                    let (_, response) = try await network.tusRequest(
+                        absoluteURL: uploadURL,
+                        method: "PATCH",
+                        headers: [
+                            "Upload-Offset": String(offset),
+                            "Content-Type": "application/offset+octet-stream",
+                            "Tus-Resumable": "2.0.0"
+                        ],
+                        body: chunk
+                    )
+                    switch response.statusCode {
+                    case 204:
+                        guard let newOffset = Int64(response.value(forHTTPHeaderField: "Upload-Offset") ?? "") else {
+                            throw TransferError.offsetMismatch
+                        }
+                        offset = newOffset
+                        break chunkLoop
+                    case 409:
+                        // 409：重新 HEAD 对齐后重试，不覆盖已传字节。
+                        offset = try await queryOffset(uploadURL)
+                        break chunkLoop
+                    case 404:
+                        throw TransferError.sessionExpired
+                    default:
+                        throw APIError.server("HTTP \(response.statusCode)")
+                    }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    let api = error as? APIError
+                    let retryable = api?.isRetryable ?? false
+                    guard retryable, attempt < 3 else { throw error }
+                    attempt += 1
+                    try? await Task.sleep(nanoseconds: UInt64(attempt) * 1_500_000_000)
+                    // 超时/断线后服务端可能已写入部分字节：以 HEAD 权威 offset 为准。
+                    offset = try await queryOffset(uploadURL)
+                    break chunkLoop
                 }
-                offset = newOffset
-            } catch APIError.conflict(_) {
-                // 409：重新 HEAD 对齐后重试，不覆盖已传字节。
-                offset = try await queryOffset(uploadURL)
             }
 
             onProgress(UploadProgress(

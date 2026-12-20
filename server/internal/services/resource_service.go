@@ -139,6 +139,22 @@ func (s *ResourceService) Register(ctx context.Context, deviceID, assetID string
 		}
 		if existing != nil {
 			uploadURL := s.existingUploadURL(ctx, q, existing.ID)
+			// 尚未 ready 且旧会话已过期/被清理：补建新会话，让客户端可从头续传并 complete。
+			if existing.Status != models.ResourceReady && uploadURL == nil {
+				tusID := utils.NewID("u")
+				session := &models.UploadSession{
+					ID:         utils.NewID("s"),
+					ResourceID: existing.ID,
+					TusID:      tusID,
+					Offset:     0,
+					ExpiresAt:  utils.FormatISO(time.Now().Add(uploadSessionTTL)),
+				}
+				if err = s.uploads.Insert(ctx, q, session); err != nil {
+					return err
+				}
+				url := "/api/v1/uploads/" + tusID
+				uploadURL = &url
+			}
 			result = &models.RegisterResult{Resource: existing, Dedup: true, UploadURL: uploadURL}
 			status = http.StatusOK
 			if err = finish(q); err != nil {
