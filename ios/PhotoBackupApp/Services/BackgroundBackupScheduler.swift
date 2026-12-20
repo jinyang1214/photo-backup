@@ -88,12 +88,28 @@ enum BackgroundBackupScheduler {
         await withCheckedContinuation { continuation in
             let monitor = NWPathMonitor()
             let queue = DispatchQueue(label: "babe.autobackup.wifi")
+            let once = ResumeOnce()
             monitor.pathUpdateHandler = { path in
-                monitor.cancel()
-                continuation.resume(returning: path.usesInterfaceType(.wifi))
+                once.run {
+                    monitor.cancel()
+                    continuation.resume(returning: path.usesInterfaceType(.wifi))
+                }
             }
             monitor.start(queue: queue)
         }
+    }
+}
+
+/// NWPathMonitor 可能连续回调多次，这里保证 continuation 只 resume 一次。
+private final class ResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func run(_ body: () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !done else { return }
+        done = true
+        body()
     }
 }
 
