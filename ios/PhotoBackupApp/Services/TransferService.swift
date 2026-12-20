@@ -8,9 +8,15 @@ final class TransferService {
     static let shared = TransferService()
 
     private let network: NetworkService
-    /// 分片大小：32KB。实测 Tailscale 中继链路吞吐只有 10–20KB/s 且连接数秒就断，
-    /// 2MB 分片在断线时整片重传；小分片让每次 PATCH 在断线前完成，已确认的 offset 可续传。
-    private let chunkSize: Int64 = 32 * 1024
+    /// 分片大小按链路自适应（只调传输参数，不改 tus 协议/校验/暂停/续传逻辑）：
+    /// - 局域网直连（RFC1918 / .local）：512KB。LAN 带宽充足，固定 32KB 会让每秒上百次 HTTP 往返成为瓶颈。
+    /// - Tailscale 中继：32KB。中继吞吐仅 10–20KB/s 且数秒就断，小分片断线只丢 32KB，可凭 offset 续传。
+    private static let lanChunkSize: Int64 = 512 * 1024
+    private static let relayChunkSize: Int64 = 32 * 1024
+
+    private func chunkSize(for baseURL: String) -> Int64 {
+        AuthService.isLANAddress(baseURL) ? Self.lanChunkSize : Self.relayChunkSize
+    }
 
     init(network: NetworkService = .shared) {
         self.network = network
@@ -64,6 +70,7 @@ final class TransferService {
         let location = Self.locationJSON(exported.location)
 
         let total = exported.resources.count
+        let activeChunkSize = chunkSize(for: baseURL)
         for (index, resource) in exported.resources.enumerated() {
             // 暂停时等待继续（不要抛 CancellationError，否则会中断整轮备份）。
             try await waitWhilePaused(shouldPause)
@@ -108,6 +115,7 @@ final class TransferService {
                 uploadURL: uploadURL,
                 fileURL: resource.fileURL,
                 size: resource.size,
+                chunkSize: activeChunkSize,
                 resourceIndex: index,
                 resourceCount: total,
                 token: token,
@@ -136,6 +144,7 @@ final class TransferService {
         uploadURL: URL,
         fileURL: URL,
         size: Int64,
+        chunkSize: Int64,
         resourceIndex: Int,
         resourceCount: Int,
         token: String? = nil,
