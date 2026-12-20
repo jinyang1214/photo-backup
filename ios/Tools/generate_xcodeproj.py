@@ -287,7 +287,10 @@ for cfg_id, name, kind, settings in configs:
         w("\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = \"-Onone\";" if name == "Debug" else "\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = \"-O\";")
     else:
         for key, value in settings:
-            w(f"\t\t\t\t{key} = {value};")
+            # OpenStep plist：含 $(...) 宏的值必须加引号，否则 Xcode 解析报
+            # "missing semicolon in dictionary"（xcodebuild exit 74）。
+            rendered = f'"{value}"' if "$(" in value else value
+            w(f"\t\t\t\t{key} = {rendered};")
     w("\t\t\t};")
     w(f"\t\t\tname = {name};")
     w("\t\t};")
