@@ -8,7 +8,9 @@ final class TransferService {
     static let shared = TransferService()
 
     private let network: NetworkService
-    private let chunkSize: Int64 = 2 * 1024 * 1024 // 2MB：远程/中继链路下单请求耗时短，断线重试代价小
+    /// 分片大小：32KB。实测 Tailscale 中继链路吞吐只有 10–20KB/s 且连接数秒就断，
+    /// 2MB 分片在断线时整片重传；小分片让每次 PATCH 在断线前完成，已确认的 offset 可续传。
+    private let chunkSize: Int64 = 32 * 1024
 
     init(network: NetworkService = .shared) {
         self.network = network
@@ -135,6 +137,8 @@ final class TransferService {
         }
         defer { try? handle.close() }
 
+        // 连续失败计数：链路断开时快速重试；只有连续多次无进展才对外报错，避免无限转圈。
+        var consecutiveFailures = 0
         while offset < size {
             if shouldPause() { throw CancellationError() }
             try handle.seek(toOffset: UInt64(offset))
@@ -143,48 +147,47 @@ final class TransferService {
                 throw TransferError.checksumUnavailable
             }
 
-            var attempt = 0
-            chunkLoop: while true {
-                if shouldPause() { throw CancellationError() }
-                do {
-                    let (_, response) = try await network.tusRequest(
-                        absoluteURL: uploadURL,
-                        method: "PATCH",
-                        headers: [
-                            "Upload-Offset": String(offset),
-                            "Content-Type": "application/offset+octet-stream",
-                            "Tus-Resumable": "2.0.0"
-                        ],
-                        body: chunk
-                    )
-                    switch response.statusCode {
-                    case 204:
-                        guard let newOffset = Int64(response.value(forHTTPHeaderField: "Upload-Offset") ?? "") else {
-                            throw TransferError.offsetMismatch
-                        }
-                        offset = newOffset
-                        break chunkLoop
-                    case 409:
-                        // 409：重新 HEAD 对齐后重试，不覆盖已传字节。
-                        offset = try await queryOffset(uploadURL)
-                        break chunkLoop
-                    case 404:
-                        throw TransferError.sessionExpired
-                    default:
-                        throw APIError.server("HTTP \(response.statusCode)")
+            do {
+                let (_, response) = try await network.tusRequest(
+                    absoluteURL: uploadURL,
+                    method: "PATCH",
+                    headers: [
+                        "Upload-Offset": String(offset),
+                        "Content-Type": "application/offset+octet-stream",
+                        "Tus-Resumable": "2.0.0"
+                    ],
+                    body: chunk
+                )
+                switch response.statusCode {
+                case 204:
+                    guard let newOffset = Int64(response.value(forHTTPHeaderField: "Upload-Offset") ?? "") else {
+                        throw TransferError.offsetMismatch
                     }
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    let api = error as? APIError
-                    let retryable = api?.isRetryable ?? false
-                    guard retryable, attempt < 3 else { throw error }
-                    attempt += 1
-                    try? await Task.sleep(nanoseconds: UInt64(attempt) * 1_500_000_000)
-                    // 超时/断线后服务端可能已写入部分字节：以 HEAD 权威 offset 为准。
+                    offset = newOffset
+                    consecutiveFailures = 0
+                case 409:
+                    // 409：重新 HEAD 对齐后重试，不覆盖已传字节。持续 409 说明状态异常，避免空转。
+                    consecutiveFailures += 1
+                    if consecutiveFailures > 8 { throw TransferError.offsetMismatch }
                     offset = try await queryOffset(uploadURL)
-                    break chunkLoop
+                case 404:
+                    throw TransferError.sessionExpired
+                default:
+                    throw APIError.server("HTTP \(response.statusCode)")
                 }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let api = error as? APIError
+                let retryable = api?.isRetryable ?? false
+                guard retryable else { throw error }
+                consecutiveFailures += 1
+                guard consecutiveFailures <= 8 else { throw error }
+                // 短退避后以 HEAD 权威 offset 重新对齐：服务端没推进就重传同一分片，推进了就继续下一片。
+                // HEAD 本身也可能被断线打断，失败时保留旧 offset 交给下一轮（PATCH 会得到 409 再对齐）。
+                let backoff = UInt64(min(consecutiveFailures, 3)) * 600_000_000
+                try? await Task.sleep(nanoseconds: backoff)
+                if let aligned = try? await queryOffset(uploadURL) { offset = aligned }
             }
 
             onProgress(UploadProgress(

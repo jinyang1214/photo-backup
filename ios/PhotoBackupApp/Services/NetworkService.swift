@@ -7,7 +7,8 @@ final class NetworkService {
     static let unauthorizedNotification = Notification.Name("api.unauthorized")
 
     private let session: URLSession
-    /// tus 大分片专用会话：默认 60s 请求超时在 Tailscale 中继链路上会被 8MB 分片撑爆（服务端 500）。
+    /// tus 分片专用会话：32KB 分片正常 1-3 秒传完，60 秒等不到响应即判定卡死并触发 HEAD 对齐重试；
+    /// 总资源时长放宽到 1 小时，避免慢链路被会话级超时提前砍断。
     private let tusSession: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
@@ -15,7 +16,7 @@ final class NetworkService {
     init(session: URLSession = .shared) {
         self.session = session
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 600
+        config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 3600
         config.waitsForConnectivity = false
         self.tusSession = URLSession(configuration: config)

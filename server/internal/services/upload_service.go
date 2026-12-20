@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -195,6 +196,18 @@ func (s *UploadService) Head(ctx context.Context, deviceID, tusID string) (*Sess
 	return info, nil
 }
 
+// countingReader 记录实际从请求体读到的字节数，用于定位分片中断点。
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
 // Patch 追加分片。客户端 offset 必须与服务端精确一致，否则 409。
 func (s *UploadService) Patch(ctx context.Context, deviceID, tusID string, clientOffset, chunkLen int64, chunk io.Reader) (int64, *apperror.AppError) {
 	if chunkLen <= 0 || chunkLen > s.maxChunk || chunkLen > s.maxSize {
@@ -203,9 +216,15 @@ func (s *UploadService) Patch(ctx context.Context, deviceID, tusID string, clien
 
 	var newOffset int64
 	var appErr *apperror.AppError
+	reader := &countingReader{r: chunk}
+	started := time.Now()
+	var appendDur time.Duration
+	var appendOK bool
+	var dbStage string
 	err := s.db.WithImmediate(ctx, func(q db.Querier) error {
 		session, err := s.uploads.GetByTusID(ctx, q, tusID)
 		if err != nil {
+			dbStage = "get session"
 			return err
 		}
 		if session == nil || session.ExpiresAt < utils.NowISO() {
@@ -222,6 +241,7 @@ func (s *UploadService) Patch(ctx context.Context, deviceID, tusID string, clien
 		}
 		res, err := s.resources.GetByID(ctx, q, session.ResourceID)
 		if err != nil {
+			dbStage = "get resource"
 			return err
 		}
 		if res == nil {
@@ -232,16 +252,31 @@ func (s *UploadService) Patch(ctx context.Context, deviceID, tusID string, clien
 			appErr = apperror.TooLarge("chunk would exceed resource size %d", res.Size)
 			return nil
 		}
-		if err = s.blobs.Append(tusID, session.Offset, chunkLen, chunk); err != nil {
+		appendStart := time.Now()
+		if err = s.blobs.Append(tusID, session.Offset, chunkLen, reader); err != nil {
+			dbStage = "append staging"
+			appendDur = time.Since(appendStart)
 			return err
 		}
+		appendDur = time.Since(appendStart)
+		appendOK = true
 		newOffset = session.Offset + chunkLen
 		if err = s.uploads.Advance(ctx, q, tusID, newOffset); err != nil {
+			dbStage = "advance session"
 			return err
 		}
-		return s.resources.MarkUploading(ctx, q, res.ID, newOffset)
+		if err = s.resources.MarkUploading(ctx, q, res.ID, newOffset); err != nil {
+			dbStage = "mark uploading"
+			return err
+		}
+		return nil
 	})
 	if err != nil {
+		slog.Error("upload patch failed",
+			"tus_id", tusID, "client_offset", clientOffset, "chunk_len", chunkLen,
+			"bytes_read", reader.n, "append_ok", appendOK,
+			"append_ms", appendDur.Milliseconds(), "total_ms", time.Since(started).Milliseconds(),
+			"stage", dbStage, "ctx_err", ctx.Err(), "error", err)
 		return 0, apperror.Internal(err)
 	}
 	if appErr != nil {
