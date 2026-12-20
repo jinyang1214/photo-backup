@@ -16,7 +16,8 @@ final class SettingsViewModel: ObservableObject {
     init(auth: AuthService, network: NetworkService = .shared) {
         self.auth = auth
         self.network = network
-        self.address = auth.baseURL
+        // 显示持久主地址（Tailscale），不显示临时切换的局域网直连地址，避免「测试连接」把主地址覆盖成内网 IP。
+        self.address = auth.primaryBaseURL.isEmpty ? auth.baseURL : auth.primaryBaseURL
         self.wifiOnly = UserDefaults.standard.object(forKey: "backup.wifiOnly") as? Bool ?? true
     }
 

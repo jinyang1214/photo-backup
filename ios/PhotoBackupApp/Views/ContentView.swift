@@ -100,7 +100,7 @@ private struct SettingsHost: View {
     }
 
     var body: some View {
-        SettingsView(vm: vm, app: app)
+        SettingsView(vm: vm, app: app, auth: app.auth)
     }
 }
 

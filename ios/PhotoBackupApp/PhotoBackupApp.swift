@@ -13,6 +13,9 @@ struct PhotoBackupApp: App {
             if phase == .background {
                 // 不启动新任务。正在进行的 Task 由系统决定，回到前台后 HEAD 查 offset 续传。
             }
+            if phase == .active {
+                NotificationCenter.default.post(name: .appDidBecomeActive, object: nil)
+            }
         }
     }
 }

@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @StateObject var vm: SettingsViewModel
     @ObservedObject var app: AppState
+    @ObservedObject var auth: AuthService
 
     var body: some View {
         NavigationStack {
@@ -39,6 +40,11 @@ struct SettingsView: View {
                     if vm.isTesting { ProgressView() } else { Text("测试连接") }
                 }
                 .frame(minHeight: 44)
+            }
+            if app.auth.isPaired {
+                LabeledContent("当前线路", value: auth.isUsingLAN
+                    ? "局域网直连（已加速）"
+                    : "Tailscale 中继")
             }
             if let msg = vm.connectionMessage {
                 Text(msg).font(.caption).foregroundStyle(vm.connectionOK ? DSColor.success : DSColor.danger)

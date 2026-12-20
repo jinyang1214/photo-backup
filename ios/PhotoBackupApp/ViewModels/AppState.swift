@@ -57,6 +57,22 @@ final class AppState: ObservableObject {
             .sink { [weak self] _ in self?.auth.handleUnauthorized() }
             .store(in: &cancellables)
 
+        // 回到前台：重探线路（在家切局域网直连，出门回退 Tailscale）。
+        NotificationCenter.default.publisher(for: .appDidBecomeActive)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in await self?.auth.resolveEndpoint(force: true) }
+            }
+            .store(in: &cancellables)
+
+        // 传输层失败（超时/断线）：按冷却时间重探线路，避免困在失效线路上。
+        NotificationCenter.default.publisher(for: NetworkService.transportFailedNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in await self?.auth.resolveEndpoint() }
+            }
+            .store(in: &cancellables)
+
         // 全屏看图里删除云端资产成功：从清单移除并刷新统计（本机照片列表不动）。
         NotificationCenter.default.publisher(for: .cloudAssetDeleted)
             .receive(on: DispatchQueue.main)
@@ -86,6 +102,7 @@ final class AppState: ObservableObject {
     func bootstrap() async {
         photos.refreshAuthorization()
         refreshMediaTypes()
+        await auth.resolveEndpoint()
         await loadAssets(reset: true)
         await loadStats()
     }

@@ -39,6 +39,8 @@ final class BackupCoordinator: ObservableObject {
 
         task = Task { [weak self] in
             guard let self else { return }
+            // 开跑前先定线：在家走局域网直连，不在家回退 Tailscale。
+            await self.auth.resolveEndpoint(force: true)
             let dir = self.tempDirectory()
             for (index, asset) in assets.enumerated() {
                 if Task.isCancelled { break }

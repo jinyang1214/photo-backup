@@ -722,4 +722,6 @@ extension Notification.Name {
     static let cloudAssetDeleted = Notification.Name("cloudAssetDeleted")
     /// 本机相册原片删除成功（object = localIdentifier）。
     static let localPhotoDeleted = Notification.Name("localPhotoDeleted")
+    /// App 回到前台（触发线路重探）。
+    static let appDidBecomeActive = Notification.Name("appDidBecomeActive")
 }

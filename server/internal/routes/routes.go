@@ -29,11 +29,13 @@ type Deps struct {
 	DB          db.Querier
 	PairLimiter *middleware.RateLimiter
 	PageSize    int
+	// ListenPort 服务端对外监听端口（仅端口号），用于 /health 公告局域网直连地址。
+	ListenPort string
 }
 
 // Register 挂载全部端点：9 个应用端点 + /health + tus 4 操作。
 func Register(engine *gin.Engine, deps Deps) {
-	engine.GET("/api/v1/health", handlers.Health())
+	engine.GET("/api/v1/health", handlers.Health(deps.ListenPort))
 
 	v1 := engine.Group("/api/v1")
 	v1.POST("/auth/pair", deps.PairLimiter.Limit(), handlers.Pair(deps.Services.Auth))

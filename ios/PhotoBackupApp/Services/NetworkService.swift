@@ -5,6 +5,8 @@ import Foundation
 final class NetworkService {
     static let shared = NetworkService()
     static let unauthorizedNotification = Notification.Name("api.unauthorized")
+    /// 传输层失败（超时/断线/连不上）：用于触发线路重探，局域网不可达时自动回退 Tailscale。
+    static let transportFailedNotification = Notification.Name("api.transportFailed")
 
     private let session: URLSession
     /// tus 分片专用会话：32KB 分片正常 1-3 秒传完，60 秒等不到响应即判定卡死并触发 HEAD 对齐重试；
@@ -73,6 +75,31 @@ final class NetworkService {
         }
     }
 
+    /// 快速探测地址是否可达；可达时返回服务端公告的局域网直连地址（/api/v1/health 的 lanUrls，旧服务端无此字段返回空数组）。
+    /// 使用独立短超时会话，不占用业务请求配置；不可达返回 nil。
+    func probeLanUrls(baseURL: String, timeout: TimeInterval) async -> [String]? {
+        guard !baseURL.isEmpty, let url = URL(string: baseURL + "/api/v1/health") else { return nil }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeout
+        config.timeoutIntervalForResource = timeout
+        config.waitsForConnectivity = false
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        let probe = URLSession(configuration: config)
+        defer { probe.finishTasksAndInvalidate() }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        do {
+            let (data, resp) = try await probe.data(for: req)
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  json["status"] as? String == "ok" else { return nil }
+            return json["lanUrls"] as? [String] ?? []
+        } catch {
+            return nil
+        }
+    }
+
     // MARK: - tus 传输层（需返回原始 header，不走 Envelope）
 
     func tusRequest(
@@ -101,6 +128,7 @@ final class NetworkService {
         } catch let e as APIError {
             throw e
         } catch {
+            NotificationCenter.default.post(name: Self.transportFailedNotification, object: nil)
             throw APIError.transport(error.localizedDescription)
         }
     }

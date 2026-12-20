@@ -4,6 +4,7 @@ package server
 
 import (
 	"log/slog"
+	"net"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -45,6 +46,16 @@ func NewEngine(cfg *config.Config, database *db.DB, blobs *storage.BlobStore,
 		DB:          database,
 		PairLimiter: middleware.NewRateLimiter(10, time.Minute),
 		PageSize:    cfg.PageSize,
+		ListenPort:  listenPort(cfg.ListenAddr),
 	})
 	return engine
+}
+
+// listenPort 从 LISTEN_ADDR（如 ":8080" / "0.0.0.0:8080"）解析端口，缺省 8080。
+func listenPort(listenAddr string) string {
+	_, port, err := net.SplitHostPort(listenAddr)
+	if err != nil || port == "" {
+		return "8080"
+	}
+	return port
 }
