@@ -1,6 +1,7 @@
 import SwiftUI
 import Photos
 import AVKit
+import AVFoundation
 import UIKit
 
 // MARK: - 看图条目
@@ -39,19 +40,68 @@ struct PhotoViewerItem: Identifiable {
     }
 }
 
-// MARK: - 全屏看图
+// MARK: - 全屏看图（iOS 相册风格：白色工具条 + 点图切换沉浸黑底）
 
-/// P4 全屏看图：黑底全屏展示当前照片/实况/视频，左右滑动切换上一张 / 下一张，可删除照片。
-/// 分页用 UIKit `UIScrollView(isPagingEnabled)` 承载 —— 系统级 pan 手势，所有页（照片/长截图/实况/视频）
-/// 手感完全一致，不会被内嵌的 PHLivePhotoView / VideoPlayer 吞掉，也不会出现"有的能滑有的不能"。
-/// 零丢失校验、EXIF、资源清单与下载原图收进底部「文件信息」面板，不再占据页面主体。
+/// 看图页状态缓存：按条目 id 复用 DetailViewModel（当前页 ±1 预加载），
+/// 由父视图统一持有，顶部/底部工具条与分页内容共享同一 VM（状态、文件信息、下载、删除）。
+@MainActor
+final class ViewerViewModelStore: ObservableObject {
+    private let baseURL: String
+    private var vms: [String: DetailViewModel] = [:]
+    private var order: [String] = []
+
+    init(baseURL: String) { self.baseURL = baseURL }
+
+    func vm(for item: PhotoViewerItem) -> DetailViewModel {
+        if let existing = vms[item.id] { return existing }
+        let created: DetailViewModel
+        if let assetID = item.assetID {
+            created = DetailViewModel(assetID: assetID, baseURL: baseURL)
+        } else if let local = item.localPhoto {
+            created = DetailViewModel(local: local, baseURL: baseURL)
+        } else {
+            created = DetailViewModel(assetID: "", baseURL: baseURL)
+        }
+        vms[item.id] = created
+        order.append(item.id)
+        trim()
+        return created
+    }
+
+    func existing(_ id: String) -> DetailViewModel? { vms[id] }
+
+    func evict(_ id: String) {
+        vms[id] = nil
+        order.removeAll { $0 == id }
+    }
+
+    /// 同时保留的 VM 上限（含邻居预加载），避免滑很远后大图内存堆积。
+    private func trim() {
+        while order.count > 8 {
+            let old = order.removeFirst()
+            vms[old] = nil
+        }
+    }
+}
+
+/// 看图页：整屏 aspectFit 展示媒体，左右滑动切换；工具条为白色相册风格。
+/// 点一下图片 → 隐藏全部工具条、黑底沉浸；再点一下 → 恢复工具条。
 struct PhotoDetailPager: View {
     let baseURL: String
 
     @Environment(\.dismiss) private var dismiss
     @State private var items: [PhotoViewerItem]
     @State private var index: Int
+    @State private var chromeHidden = false
     @State private var showsDownloads = false
+    @State private var showsInfo = false
+    @State private var showsDelete = false
+    @State private var isDeleting = false
+    @State private var deleteError: String?
+    @State private var isLivePlaying = false
+    @State private var isVideoPlaying = false
+    @State private var favorites: Set<String>
+    @StateObject private var store: ViewerViewModelStore
     @StateObject private var downloadVM: DownloadQueueViewModel
 
     @MainActor
@@ -62,91 +112,637 @@ struct PhotoDetailPager: View {
         self.baseURL = baseURL
         _items = State(initialValue: resolved)
         _index = State(initialValue: max(0, resolved.firstIndex(where: { $0.id == initialID }) ?? 0))
+        _favorites = State(initialValue: Set(UserDefaults.standard.stringArray(forKey: "viewer.favoriteIDs") ?? []))
+        _store = StateObject(wrappedValue: ViewerViewModelStore(baseURL: baseURL))
         _downloadVM = StateObject(wrappedValue: DownloadQueueViewModel(baseURL: baseURL))
+    }
+
+    private var currentItem: PhotoViewerItem? {
+        guard !items.isEmpty else { return nil }
+        return items[min(max(0, index), items.count - 1)]
     }
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            (chromeHidden ? Color.black : Color.white).ignoresSafeArea()
 
             if items.isEmpty {
-                Color.black.ignoresSafeArea().onAppear { dismiss() }
+                Color.clear.onAppear { dismiss() }
             } else {
                 PagingPhotoScroller(
                     items: items,
-                    baseURL: baseURL,
+                    store: store,
                     pageIndex: $index,
-                    onDelete: { deleteItem($0) }
+                    isLivePlaying: $isLivePlaying,
+                    isVideoPlaying: $isVideoPlaying,
+                    onPageChange: { newIndex in
+                        setPage(newIndex)
+                    },
+                    onTapMedia: { toggleChrome() }
                 )
                 // 删除后条目集合变化 → 以 id 列表为身份重建分页器，页数与起始页对齐。
                 .id(items.map(\.id).joined(separator: "|"))
                 .ignoresSafeArea()
-            }
 
-            VStack(spacing: 0) {
-                topBar
-                    .padding(.top, ScreenInsets.top)
-                Spacer()
+                if !chromeHidden, let item = currentItem {
+                    let vm = store.vm(for: item)
+                    ViewerChrome(
+                        item: item,
+                        items: items,
+                        index: index,
+                        vm: vm,
+                        isLivePlaying: $isLivePlaying,
+                        isVideoPlaying: $isVideoPlaying,
+                        showsInfo: $showsInfo,
+                        showsDelete: $showsDelete,
+                        showsDownloads: $showsDownloads,
+                        favorites: favorites,
+                        onDismiss: { dismiss() },
+                        onSelect: { id in selectFromFilmstrip(id) },
+                        onToggleFavorite: { id in toggleFavorite(id) }
+                    )
+                    .transition(.opacity)
+                }
             }
         }
-        .preferredColorScheme(.dark)
+        .animation(.easeInOut(duration: 0.22), value: chromeHidden)
+        .statusBarHidden(chromeHidden)
+        .persistentSystemOverlays(chromeHidden ? .hidden : .automatic)
+        .preferredColorScheme(chromeHidden ? .dark : .light)
         .sheet(isPresented: $showsDownloads) {
             DownloadQueueView(vm: downloadVM)
         }
+        .sheet(isPresented: $showsInfo) {
+            if let item = currentItem {
+                AssetInfoSheet(vm: store.vm(for: item))
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+        }
+        .confirmationDialog("删除这张照片？", isPresented: $showsDelete, titleVisibility: .visible) {
+            if let item = currentItem {
+                let vm = store.vm(for: item)
+                if vm.canDeleteFromCloud {
+                    Button("从云空间删除", role: .destructive) { deleteFromCloud(item: item, vm: vm) }
+                }
+                if item.localPhoto != nil {
+                    Button("从本机相册删除", role: .destructive) { deleteFromLibrary(item: item) }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let item = currentItem {
+                Text(deleteHint(item: item, vm: store.vm(for: item)))
+            }
+        }
+        .alert("删除失败", isPresented: Binding(
+            get: { deleteError != nil },
+            set: { if !$0 { deleteError = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(deleteError ?? "")
+        }
     }
+
+    // MARK: - 交互状态
+
+    private func toggleChrome() {
+        chromeHidden.toggle()
+    }
+
+    /// 切页（滑动或点胶片条）：停掉上一页正在播放的视频/实况，重置播放态。
+    private func setPage(_ newIndex: Int) {
+        guard newIndex >= 0, newIndex < items.count, newIndex != index else { return }
+        if let old = currentItem {
+            store.existing(old.id)?.pauseVideoPlayback()
+        }
+        isLivePlaying = false
+        isVideoPlaying = false
+        index = newIndex
+    }
+
+    private func selectFromFilmstrip(_ id: String) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        setPage(i)
+    }
+
+    private func toggleFavorite(_ id: String) {
+        if favorites.contains(id) {
+            favorites.remove(id)
+        } else {
+            favorites.insert(id)
+        }
+        UserDefaults.standard.set(Array(favorites), forKey: "viewer.favoriteIDs")
+    }
+
+    // MARK: - 删除
 
     /// 删除成功后移除该页；删空则关闭看图。
     private func deleteItem(_ id: String) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        store.evict(id)
         items.remove(at: i)
         if items.isEmpty {
             dismiss()
         } else {
             index = min(i, items.count - 1)
+            isLivePlaying = false
+            isVideoPlaying = false
         }
     }
 
-    // MARK: - 顶部：完成 / 页码 / 下载队列
+    private func deleteHint(item: PhotoViewerItem, vm: DetailViewModel) -> String {
+        if vm.canDeleteFromCloud && item.localPhoto != nil {
+            return "「从云空间删除」只删云端备份，iPhone 相册原片保留；「从本机相册删除」只删 iPhone 原片，云端备份保留。"
+        }
+        if vm.canDeleteFromCloud {
+            return "将删除云端备份（原图 / 实况配套视频），删除后不可恢复。"
+        }
+        return "这张照片还没有备份到云空间，删除会从 iPhone 相册移除原片（系统会再确认一次）。"
+    }
 
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            Button { dismiss() } label: {
-                Text("完成")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+    private func deleteFromCloud(item: PhotoViewerItem, vm: DetailViewModel) {
+        guard !isDeleting else { return }
+        isDeleting = true
+        Task {
+            do {
+                try await vm.deleteFromCloud()
+                NotificationCenter.default.post(name: .cloudAssetDeleted, object: item.assetID)
+                deleteItem(item.id)
+            } catch {
+                deleteError = error.localizedDescription
             }
-            .accessibilityLabel("完成")
+            isDeleting = false
+        }
+    }
 
-            Spacer()
+    private func deleteFromLibrary(item: PhotoViewerItem) {
+        guard !isDeleting, let localIdentifier = item.localPhoto?.id else { return }
+        isDeleting = true
+        Task {
+            do {
+                try await PhotosService.deleteFromLibrary(localIdentifier: localIdentifier)
+                NotificationCenter.default.post(name: .localPhotoDeleted, object: localIdentifier)
+                deleteItem(item.id)
+            } catch {
+                // 用户在系统确认框里点了取消（PHPhotosErrorDomain 3072）不算失败，不弹错误。
+                let ns = error as NSError
+                if !(ns.domain == "PHPhotosErrorDomain" && ns.code == 3072) {
+                    deleteError = error.localizedDescription
+                }
+            }
+            isDeleting = false
+        }
+    }
+}
 
-            if items.count > 1 {
-                Text("\(index + 1) / \(items.count)")
-                    .font(.footnote.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.9))
-                    .accessibilityLabel("第 \(index + 1) 张，共 \(items.count) 张")
+// MARK: - 白色相册风格工具条
+
+private struct ViewerChrome: View {
+    let item: PhotoViewerItem
+    let items: [PhotoViewerItem]
+    let index: Int
+    @ObservedObject var vm: DetailViewModel
+    @Binding var isLivePlaying: Bool
+    @Binding var isVideoPlaying: Bool
+    @Binding var showsInfo: Bool
+    @Binding var showsDelete: Bool
+    @Binding var showsDownloads: Bool
+    let favorites: Set<String>
+    let onDismiss: () -> Void
+    let onSelect: (String) -> Void
+    let onToggleFavorite: (String) -> Void
+
+    private static let sameYearFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日"
+        return f
+    }()
+    private static let otherYearFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyy年M月d日"
+        return f
+    }()
+    private static let subtitleFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "EEEE HH:mm"
+        return f
+    }()
+
+    var body: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                topHeader
+                subHeader
+                Spacer(minLength: 0)
+                bottomChrome
             }
 
-            Spacer()
-
-            Button { showsDownloads = true } label: {
-                Image(systemName: "arrow.down.to.line")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+            if item.isVideo, !isVideoPlaying, vm.videoPlayer != nil {
+                Button {
+                    vm.playVideoPreview()
+                    isVideoPlaying = true
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 64, height: 64)
+                        .background(Circle().fill(Color.black.opacity(0.45)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("播放视频")
             }
-            .accessibilityLabel("下载队列")
+        }
+    }
+
+    // MARK: 顶部：返回 + 标题胶囊 + 更多
+
+    private var topHeader: some View {
+        HStack(spacing: 8) {
+            Button(action: onDismiss) {
+                circleChrome {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.black)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("返回")
+
+            Spacer(minLength: 6)
+
+            titlePill
+
+            Spacer(minLength: 6)
+
+            Menu {
+                Button { showsInfo = true } label: {
+                    Label("文件信息", systemImage: "info.circle")
+                }
+                if !vm.isLocalOnly {
+                    Button {
+                        Task { await vm.downloadOriginal() }
+                    } label: {
+                        Label(vm.isVideo ? "下载原视频" : "下载原图", systemImage: "arrow.down.to.line")
+                    }
+                }
+                Button { showsDownloads = true } label: {
+                    Label("下载队列", systemImage: "arrow.down.to.line")
+                }
+            } label: {
+                circleChrome {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.black)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("更多")
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, 18)
+        .padding(.top, ScreenInsets.top + 6)
+        .contentShape(Rectangle())
+    }
+
+    private var titlePill: some View {
+        let date = vm.creationDate ?? item.creationDate
+        let title = vm.placeName ?? dateTitle(date)
+        let subtitle = dateSubtitle(date)
+        return VStack(spacing: 1) {
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.black)
+                .lineLimit(1)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(.black.opacity(0.82))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 20)
+        .frame(minWidth: 170, minHeight: 50)
         .background(
-            LinearGradient(
-                colors: [Color.black.opacity(0.6), Color.black.opacity(0)],
-                startPoint: .top,
-                endPoint: .bottom
+            Capsule()
+                .fill(Color.white)
+                .shadow(color: .black.opacity(0.08), radius: 10, x: 0, y: 2)
+        )
+        .overlay(Capsule().strokeBorder(Color.black.opacity(0.07), lineWidth: 1))
+        .frame(maxWidth: 250)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(subtitle.map { "\(title)，\($0)" } ?? title)
+    }
+
+    private func dateTitle(_ date: Date?) -> String {
+        guard let date else { return "照片" }
+        let cal = Calendar.current
+        if cal.component(.year, from: date) == cal.component(.year, from: Date()) {
+            return Self.sameYearFormatter.string(from: date)
+        }
+        return Self.otherYearFormatter.string(from: date)
+    }
+
+    private func dateSubtitle(_ date: Date?) -> String? {
+        guard let date else { return nil }
+        return Self.subtitleFormatter.string(from: date)
+    }
+
+    // MARK: 次级行：媒体类型胶囊 + 详情胶囊
+
+    private var subHeader: some View {
+        HStack {
+            Button { mediaPillAction() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: mediaSymbol)
+                        .font(.system(size: 13, weight: .medium))
+                    Text(mediaTitle)
+                        .font(.system(size: 14, weight: .medium))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(.black.opacity(0.75))
+                .padding(.horizontal, 11)
+                .frame(height: 30)
+                .background(
+                    Capsule()
+                        .fill(Color.white)
+                        .shadow(color: .black.opacity(0.05), radius: 6, x: 0, y: 1)
+                )
+                .overlay(Capsule().strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(mediaTitle)
+
+            Spacer()
+
+            Button { showsInfo = true } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 13, weight: .medium))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(.black.opacity(0.75))
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(
+                    Capsule()
+                        .fill(Color.white)
+                        .shadow(color: .black.opacity(0.05), radius: 6, x: 0, y: 1)
+                )
+                .overlay(Capsule().strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("文件信息")
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+        .contentShape(Rectangle())
+    }
+
+    private var mediaSymbol: String {
+        if item.isVideo { return "video" }
+        if item.isLive { return "livephoto" }
+        return "photo"
+    }
+
+    private var mediaTitle: String {
+        if item.isVideo { return "视频" }
+        if item.isLive { return "实况" }
+        return "照片"
+    }
+
+    private func mediaPillAction() {
+        if item.isVideo {
+            guard vm.videoPlayer != nil else { return }
+            if isVideoPlaying {
+                vm.pauseVideoPlayback()
+            } else {
+                vm.playVideoPreview()
+            }
+            isVideoPlaying.toggle()
+        } else if item.isLive {
+            guard vm.livePhoto != nil else { return }
+            isLivePlaying.toggle()
+        } else {
+            showsInfo = true
+        }
+    }
+
+    // MARK: 底部：胶片条 + 悬浮工具栏
+
+    private var bottomChrome: some View {
+        VStack(spacing: 0) {
+            if items.count > 1 {
+                filmstrip
+                    .padding(.bottom, 24)
+            } else {
+                Spacer().frame(height: 24)
+            }
+            toolbar
+        }
+        .padding(.bottom, max(14, ScreenInsets.bottom - 8))
+    }
+
+    private var filmstrip: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 3) {
+                    ForEach(items) { candidate in
+                        let selected = candidate.id == item.id
+                        FilmstripThumb(item: candidate, isSelected: selected)
+                            .padding(.horizontal, selected ? 10 : 0)
+                            .id(candidate.id)
+                            .onTapGesture { onSelect(candidate.id) }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+            }
+            .frame(height: 36)
+            .onAppear {
+                proxy.scrollTo(item.id, anchor: .center)
+            }
+            .onChange(of: index) { _ in
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    proxy.scrollTo(item.id, anchor: .center)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 0) {
+            shareControl
+            Spacer(minLength: 8)
+            HStack(spacing: 0) {
+                favoriteButton
+                infoButton
+                toolsMenu
+            }
+            .frame(width: 166, height: 50)
+            .background(
+                Capsule()
+                    .fill(Color.white)
+                    .shadow(color: .black.opacity(0.07), radius: 10, x: 0, y: 2)
             )
-            .ignoresSafeArea(edges: .top)
+            .overlay(Capsule().strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
+            Spacer(minLength: 8)
+            Button { showsDelete = true } label: {
+                circleChrome {
+                    Image(systemName: "trash")
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(.black)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(isDeleting)
+            .accessibilityLabel("删除")
+        }
+        .padding(.horizontal, 26)
+    }
+
+    @ViewBuilder
+    private var shareControl: some View {
+        if let image = vm.previewImage {
+            ShareLink(
+                item: Image(uiImage: image),
+                preview: SharePreview("照片", image: Image(uiImage: image))
+            ) {
+                circleChrome {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(.black)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("分享")
+        } else {
+            Button {} label: {
+                circleChrome {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(.black)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(true)
+            .opacity(0.35)
+            .accessibilityLabel("分享")
+        }
+    }
+
+    private var favoriteButton: some View {
+        let isFavorite = favorites.contains(item.id)
+        return Button { onToggleFavorite(item.id) } label: {
+            Image(systemName: isFavorite ? "heart.fill" : "heart")
+                .font(.system(size: 21, weight: .regular))
+                .foregroundStyle(isFavorite ? Color.red : Color.black)
+                .frame(width: 55, height: 50)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isFavorite ? "取消收藏" : "收藏")
+    }
+
+    private var infoButton: some View {
+        Button { showsInfo = true } label: {
+            Image(systemName: "info.circle")
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(.black)
+                .frame(width: 55, height: 50)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("文件信息")
+    }
+
+    private var toolsMenu: some View {
+        Menu {
+            if !vm.isLocalOnly {
+                Button {
+                    Task { await vm.downloadOriginal() }
+                } label: {
+                    Label(vm.isVideo ? "下载原视频（保留拍摄信息）" : "下载原图（保留 Live + EXIF）",
+                          systemImage: "arrow.down.to.line")
+                }
+            }
+            Button { showsInfo = true } label: {
+                Label("文件信息", systemImage: "info.circle")
+            }
+            Button { showsDownloads = true } label: {
+                Label("下载队列", systemImage: "arrow.down.to.line")
+            }
+        } label: {
+            Group {
+                if vm.isDownloading {
+                    ProgressView().tint(.black)
+                } else {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 21, weight: .regular))
+                        .foregroundStyle(.black)
+                }
+            }
+            .frame(width: 55, height: 50)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("更多操作")
+    }
+
+    private func circleChrome<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .frame(width: 50, height: 50)
+            .background(
+                Circle()
+                    .fill(Color.white)
+                    .shadow(color: .black.opacity(0.07), radius: 10, x: 0, y: 2)
+            )
+            .overlay(Circle().strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
+            .contentShape(Circle())
+    }
+}
+
+// MARK: - 胶片条缩略图
+
+private struct FilmstripThumb: View {
+    let item: PhotoViewerItem
+    let isSelected: Bool
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Color(uiColor: .secondarySystemFill)
+                    .overlay(
+                        Image(systemName: "photo")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color(uiColor: .systemGray))
+                    )
+            }
+        }
+        .frame(width: isSelected ? 34 : 23, height: 34)
+        .clipShape(RoundedRectangle(cornerRadius: isSelected ? 8 : 5, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .task(id: item.id) { await load() }
+        .accessibilityLabel(isSelected ? "当前照片" : "切换到该照片")
+    }
+
+    @MainActor
+    private func load() async {
+        guard image == nil, let localID = item.localPhoto?.id else { return }
+        image = await ThumbnailLoader.load(
+            localIdentifier: localID,
+            target: CGSize(width: 160, height: 160),
+            contentMode: .aspectFill
         )
     }
 }
@@ -155,39 +751,73 @@ struct PhotoDetailPager: View {
 
 private struct PagingPhotoScroller: UIViewControllerRepresentable {
     let items: [PhotoViewerItem]
-    let baseURL: String
+    let store: ViewerViewModelStore
     @Binding var pageIndex: Int
-    let onDelete: (String) -> Void
+    @Binding var isLivePlaying: Bool
+    @Binding var isVideoPlaying: Bool
+    let onPageChange: (Int) -> Void
+    let onTapMedia: () -> Void
 
     func makeUIViewController(context: Context) -> PhotoPagingController {
-        PhotoPagingController(items: items, baseURL: baseURL, initialIndex: pageIndex, onDelete: onDelete)
+        PhotoPagingController(
+            items: items,
+            store: store,
+            initialIndex: pageIndex,
+            isLivePlaying: $isLivePlaying,
+            isVideoPlaying: $isVideoPlaying,
+            onPageChange: onPageChange,
+            onTapMedia: onTapMedia
+        )
     }
 
     func updateUIViewController(_ controller: PhotoPagingController, context: Context) {
-        controller.onDelete = onDelete
-        controller.onPageChange = { newIndex in
-            if pageIndex != newIndex { pageIndex = newIndex }
+        controller.onPageChange = onPageChange
+        controller.onTapMedia = onTapMedia
+        controller.isLivePlaying = $isLivePlaying
+        controller.isVideoPlaying = $isVideoPlaying
+        if !controller.isUserInteracting, controller.currentPageIndex != pageIndex {
+            controller.go(to: pageIndex)
         }
     }
 }
 
 /// 横向分页：只挂当前页 ±1 三个 UIHostingController（预加载邻居，内存恒定），其余页移除。
-private final class PhotoPagingController: UIViewController, UIScrollViewDelegate {
-    private var items: [PhotoViewerItem]
-    private let baseURL: String
+/// 单击媒体区域（非工具条按钮）交给外层切换「相册工具条 / 黑底沉浸」。
+@MainActor
+private final class PhotoPagingController: UIViewController, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+    private let items: [PhotoViewerItem]
+    private let store: ViewerViewModelStore
     private var currentPage: Int
-    var onDelete: (String) -> Void
+    var isLivePlaying: Binding<Bool>
+    var isVideoPlaying: Binding<Bool>
     var onPageChange: ((Int) -> Void)?
+    var onTapMedia: (() -> Void)?
 
     private let scrollView = UIScrollView()
     private var pages: [Int: UIHostingController<PhotoViewerPage>] = [:]
     private var didSetupScroll = false
 
-    init(items: [PhotoViewerItem], baseURL: String, initialIndex: Int, onDelete: @escaping (String) -> Void) {
+    var currentPageIndex: Int { currentPage }
+    var isUserInteracting: Bool {
+        scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating
+    }
+
+    init(
+        items: [PhotoViewerItem],
+        store: ViewerViewModelStore,
+        initialIndex: Int,
+        isLivePlaying: Binding<Bool>,
+        isVideoPlaying: Binding<Bool>,
+        onPageChange: @escaping (Int) -> Void,
+        onTapMedia: @escaping () -> Void
+    ) {
         self.items = items
-        self.baseURL = baseURL
+        self.store = store
         self.currentPage = max(0, min(max(0, items.count - 1), initialIndex))
-        self.onDelete = onDelete
+        self.isLivePlaying = isLivePlaying
+        self.isVideoPlaying = isVideoPlaying
+        self.onPageChange = onPageChange
+        self.onTapMedia = onTapMedia
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -198,8 +828,10 @@ private final class PhotoPagingController: UIViewController, UIScrollViewDelegat
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
-        scrollView.backgroundColor = .black
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        scrollView.backgroundColor = .clear
+        scrollView.isOpaque = false
         scrollView.isPagingEnabled = true
         scrollView.bounces = true
         scrollView.alwaysBounceHorizontal = items.count > 1
@@ -210,6 +842,32 @@ private final class PhotoPagingController: UIViewController, UIScrollViewDelegat
         scrollView.isDirectionalLockEnabled = true
         scrollView.delegate = self
         view.addSubview(scrollView)
+
+        // 单击媒体切换工具条 / 沉浸；cancelsTouchesInView=false 不干扰横向 pan 与子视图。
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        tap.numberOfTapsRequired = 1
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        scrollView.addGestureRecognizer(tap)
+    }
+
+    @objc private func handleTap() {
+        onTapMedia?()
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        true
+    }
+
+    func go(to page: Int) {
+        guard page >= 0, page < items.count, page != currentPage else { return }
+        currentPage = page
+        let width = view.bounds.width
+        if width > 0 {
+            scrollView.setContentOffset(CGPoint(x: CGFloat(page) * width, y: 0), animated: true)
+        }
+        ensurePages(around: page)
     }
 
     override func viewDidLayoutSubviews() {
@@ -228,7 +886,7 @@ private final class PhotoPagingController: UIViewController, UIScrollViewDelegat
             didSetupScroll = true
             scrollView.setContentOffset(CGPoint(x: CGFloat(currentPage) * size.width, y: 0), animated: false)
             ensurePages(around: currentPage)
-        } else if !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating {
+        } else if !isUserInteracting {
             let expected = CGFloat(currentPage) * size.width
             if abs(scrollView.contentOffset.x - expected) > 1 {
                 scrollView.setContentOffset(CGPoint(x: expected, y: 0), animated: false)
@@ -246,7 +904,7 @@ private final class PhotoPagingController: UIViewController, UIScrollViewDelegat
         ensurePages(around: page)
     }
 
-    /// 只保留 page±1 三页：滑到新页时补建新邻居、移除远处旧页（触发其 onDisappear 停止播放）。
+    /// 只保留 page±1 三页：滑到新页时补建新邻居、移除远处旧页（触发其 onDisappear 停止播放并释放 VM）。
     private func ensurePages(around page: Int) {
         let size = view.bounds.size
         guard size.width > 0, size.height > 0 else { return }
@@ -259,11 +917,19 @@ private final class PhotoPagingController: UIViewController, UIScrollViewDelegat
             host.view.removeFromSuperview()
             host.removeFromParent()
             pages[i] = nil
+            store.evict(items[i].id)
         }
         for i in wanted where pages[i] == nil {
-            let root = PhotoViewerPage(item: items[i], baseURL: baseURL, onDelete: onDelete)
+            let vm = store.vm(for: items[i])
+            let root = PhotoViewerPage(
+                item: items[i],
+                vm: vm,
+                isLivePlaying: isLivePlaying,
+                isVideoPlaying: isVideoPlaying
+            )
             let host = UIHostingController(rootView: root)
-            host.view.backgroundColor = .black
+            host.view.backgroundColor = .clear
+            host.view.isOpaque = false
             host.view.frame = CGRect(x: CGFloat(i) * size.width, y: 0, width: size.width, height: size.height)
             addChild(host)
             scrollView.addSubview(host.view)
@@ -277,77 +943,33 @@ private final class PhotoPagingController: UIViewController, UIScrollViewDelegat
 
 private struct PhotoViewerPage: View {
     let item: PhotoViewerItem
-    let onDelete: (String) -> Void
-
-    @StateObject private var vm: DetailViewModel
-    @State private var isPlaying = false
-    @State private var isVideoPlaying = false
-    @State private var showInfo = false
-    @State private var showDelete = false
-    @State private var isDeleting = false
-    @State private var deleteError: String?
-
-    @MainActor
-    init(item: PhotoViewerItem, baseURL: String, onDelete: @escaping (String) -> Void) {
-        self.item = item
-        self.onDelete = onDelete
-        if let assetID = item.assetID {
-            _vm = StateObject(wrappedValue: DetailViewModel(assetID: assetID, baseURL: baseURL))
-        } else if let local = item.localPhoto {
-            _vm = StateObject(wrappedValue: DetailViewModel(local: local, baseURL: baseURL))
-        } else {
-            _vm = StateObject(wrappedValue: DetailViewModel(assetID: "", baseURL: baseURL))
-        }
-    }
+    @ObservedObject var vm: DetailViewModel
+    @Binding var isLivePlaying: Bool
+    @Binding var isVideoPlaying: Bool
 
     var body: some View {
         ZStack {
-            Color.black
+            Color.clear
             media
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .task(id: item.id) { await vm.loadIfNeeded() }
         .onDisappear {
-            // 滑走/移除后停止视频播放，避免后台继续出声。
+            // 滑走/移除后停止播放，避免后台继续出声。
             vm.pauseVideoPlayback()
             isVideoPlaying = false
-            isPlaying = false
-        }
-        .overlay(alignment: .bottom) { bottomBar }
-        .sheet(isPresented: $showInfo) {
-            AssetInfoSheet(vm: vm)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .confirmationDialog("删除这张照片？", isPresented: $showDelete, titleVisibility: .visible) {
-            if vm.canDeleteFromCloud {
-                Button("从云空间删除", role: .destructive) { deleteFromCloud() }
-            }
-            if item.localPhoto != nil {
-                Button("从本机相册删除", role: .destructive) { deleteFromLibrary() }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text(deleteHint)
-        }
-        .alert("删除失败", isPresented: Binding(
-            get: { deleteError != nil },
-            set: { if !$0 { deleteError = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(deleteError ?? "")
+            isLivePlaying = false
         }
     }
 
     @ViewBuilder
     private var media: some View {
         if vm.isVideo, let player = vm.videoPlayer {
-            VideoPreviewView(player: player)
+            PlayerLayerView(player: player)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let livePhoto = vm.livePhoto {
-            LivePhotoView(livePhoto: livePhoto, isPlaying: $isPlaying)
+            LivePhotoView(livePhoto: livePhoto, isPlaying: $isLivePlaying)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let preview = vm.previewImage {
             Image(uiImage: preview)
@@ -357,160 +979,44 @@ private struct PhotoViewerPage: View {
                 .accessibilityLabel("照片大图")
         } else if vm.isLoading {
             ProgressView()
-                .tint(.white)
-                .scaleEffect(1.3)
+                .tint(Color(uiColor: .systemGray))
+                .scaleEffect(1.2)
         } else {
             VStack(spacing: 10) {
                 Image(systemName: vm.isVideo ? "video" : "photo")
                     .font(.system(size: 44))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Color(uiColor: .systemGray))
                 Text(vm.errorMessage ?? "无法加载这张照片")
                     .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(Color(uiColor: .systemGray))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 32)
             }
         }
     }
+}
 
-    // MARK: - 底部紧凑信息条（一行：状态 + 类型/日期 + 播放 + 删除 + 文件信息）
+/// 无原生控制条的视频播放层：在相册风格看图里统一由工具条/中央播放按钮控制。
+private struct PlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
 
-    private var bottomBar: some View {
-        HStack(spacing: 8) {
-            StatusBadge(state: vm.state, size: 15)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(barTitle)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                if let date = vm.creationDate ?? item.creationDate {
-                    Text(date.formatted(date: .abbreviated, time: .shortened))
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.65))
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            if vm.livePhoto != nil {
-                barIconButton(
-                    symbol: isPlaying ? "pause.circle.fill" : "play.circle.fill",
-                    label: isPlaying ? "暂停实况" : "播放实况"
-                ) {
-                    isPlaying.toggle()
-                }
-            } else if vm.isVideo, vm.videoPlayer != nil {
-                barIconButton(
-                    symbol: isVideoPlaying ? "pause.circle.fill" : "play.circle.fill",
-                    label: isVideoPlaying ? "暂停视频" : "播放视频"
-                ) {
-                    if isVideoPlaying {
-                        vm.pauseVideoPlayback()
-                    } else {
-                        vm.playVideoPreview()
-                    }
-                    isVideoPlaying.toggle()
-                }
-            }
-
-            barIconButton(symbol: "trash", label: "删除") {
-                showDelete = true
-            }
-
-            if !vm.isLocalOnly {
-                Button { showInfo = true } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "info.circle")
-                        Text("文件信息")
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .frame(height: 36)
-                    .background(.white.opacity(0.16), in: Capsule())
-                }
-                .accessibilityLabel("文件信息")
-            }
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, 8)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
-        )
-        .padding(.horizontal, 12)
-        .padding(.bottom, ScreenInsets.bottom + 6)
+    func makeUIView(context: Context) -> PlayerContainerView {
+        let view = PlayerContainerView()
+        view.backgroundColor = .clear
+        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.player = player
+        return view
     }
 
-    private func barIconButton(symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 22))
-                .foregroundStyle(.white)
-                .frame(width: 38, height: 38)
-        }
-        .disabled(isDeleting)
-        .accessibilityLabel(label)
-    }
-
-    private var barTitle: String {
-        if vm.isLocalOnly {
-            let kind = vm.isVideo ? "视频" : (vm.localIsLive ? "实况照片" : "照片")
-            return "\(kind) · 仅本机"
-        }
-        guard let asset = vm.asset else { return vm.isLoading ? "加载中…" : "照片" }
-        let kind = vm.isVideo ? "视频" : (asset.isLive ? "实况照片" : "照片")
-        return "\(kind) · \(vm.state.label)"
-    }
-
-    // MARK: - 删除
-
-    private var deleteHint: String {
-        if vm.canDeleteFromCloud && item.localPhoto != nil {
-            return "「从云空间删除」只删云端备份，iPhone 相册原片保留；「从本机相册删除」只删 iPhone 原片，云端备份保留。"
-        }
-        if vm.canDeleteFromCloud {
-            return "将删除云端备份（原图 / 实况配套视频），删除后不可恢复。"
-        }
-        return "这张照片还没有备份到云空间，删除会从 iPhone 相册移除原片（系统会再确认一次）。"
-    }
-
-    private func deleteFromCloud() {
-        guard !isDeleting else { return }
-        isDeleting = true
-        Task {
-            do {
-                try await vm.deleteFromCloud()
-                NotificationCenter.default.post(name: .cloudAssetDeleted, object: item.assetID)
-                onDelete(item.id)
-            } catch {
-                deleteError = error.localizedDescription
-            }
-            isDeleting = false
+    func updateUIView(_ uiView: PlayerContainerView, context: Context) {
+        if uiView.playerLayer.player !== player {
+            uiView.playerLayer.player = player
         }
     }
 
-    private func deleteFromLibrary() {
-        guard !isDeleting, let localIdentifier = item.localPhoto?.id else { return }
-        isDeleting = true
-        Task {
-            do {
-                try await vm.deleteFromLibrary(localIdentifier: localIdentifier)
-                NotificationCenter.default.post(name: .localPhotoDeleted, object: localIdentifier)
-                onDelete(item.id)
-            } catch {
-                // 用户在系统确认框里点了取消（PHPhotosErrorDomain 3072）不算失败，不弹错误。
-                let ns = error as NSError
-                if !(ns.domain == "PHPhotosErrorDomain" && ns.code == 3072) {
-                    deleteError = error.localizedDescription
-                }
-            }
-            isDeleting = false
-        }
+    final class PlayerContainerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     }
 }
 

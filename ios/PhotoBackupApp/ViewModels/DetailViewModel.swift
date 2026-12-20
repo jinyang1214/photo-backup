@@ -17,8 +17,11 @@ final class DetailViewModel: ObservableObject {
     @Published private(set) var livePhoto: PHLivePhoto? // 仅显示播放，不参与上传链路
     @Published private(set) var videoPlayer: AVPlayer?  // 仅显示播放，不参与上传链路
     @Published private(set) var previewImage: UIImage?  // 静态照片大图（仅显示，不参与上传/还原）
+    @Published private(set) var placeName: String?      // 拍摄地地名（CLGeocoder 反查，失败则回退日期）
 
     private let network: NetworkService
+    private var placeGeocoder: CLGeocoder?
+    private var didResolvePlace = false
     private let baseURL: String
     /// 云空间资产 ID；仅本机（未备份）照片为 nil。
     private let cloudAssetID: String?
@@ -90,6 +93,7 @@ final class DetailViewModel: ObservableObject {
         }
         if let localPhoto {
             await loadLocalPreview(localPhoto)
+            resolvePlaceIfNeeded(localID: localPhoto.id, rawLocation: nil)
             return
         }
         guard let cloudAssetID else { return }
@@ -105,11 +109,14 @@ final class DetailViewModel: ObservableObject {
                 await loadLivePhoto(localID: detail.localIdentifier)
                 // 实况加载失败（如本机已删/未本地化）时退回静态大图，避免详情页只剩占位块。
                 if livePhoto == nil { await loadStillPreview(for: detail) }
+                // 实况也要有一张静态图供分享/占位使用。
+                if previewImage == nil { previewImage = await stillPreview(localID: detail.localIdentifier) }
             } else if isVideo {
                 await loadVideoPreview(localID: detail.localIdentifier)
             } else {
                 await loadStillPreview(for: detail)
             }
+            resolvePlaceIfNeeded(localID: detail.localIdentifier, rawLocation: detail.location)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -121,13 +128,46 @@ final class DetailViewModel: ObservableObject {
             await loadVideoPreview(localID: photo.id)
         } else if photo.isLive {
             await loadLivePhoto(localID: photo.id)
-            if livePhoto == nil { previewImage = await stillPreview(localID: photo.id) }
+            // 静态帧既作实况加载失败时的回退，也供分享/胶片条使用。
+            if previewImage == nil { previewImage = await stillPreview(localID: photo.id) }
         } else {
             previewImage = await stillPreview(localID: photo.id)
         }
         if livePhoto == nil, videoPlayer == nil, previewImage == nil, errorMessage == nil {
             errorMessage = "无法加载这张照片（可能已从本机相册删除）"
         }
+    }
+
+    /// 相册风格标题：优先显示拍摄地地名（仅显示层反查，不影响任何备份/还原数据）。
+    private func resolvePlaceIfNeeded(localID: String?, rawLocation: String?) {
+        guard !didResolvePlace else { return }
+        didResolvePlace = true
+        guard let coordinate = placeCoordinate(localID: localID, rawLocation: rawLocation) else { return }
+        let geocoder = CLGeocoder()
+        placeGeocoder = geocoder
+        geocoder.reverseGeocodeLocation(coordinate, preferredLocale: Locale(identifier: "zh_CN")) { [weak self] placemarks, _ in
+            let name = placemarks?.first?.name
+                ?? placemarks?.first?.thoroughfare
+                ?? placemarks?.first?.subLocality
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.placeGeocoder = nil
+                if let name, !name.isEmpty { self.placeName = name }
+            }
+        }
+    }
+
+    private func placeCoordinate(localID: String?, rawLocation: String?) -> CLLocation? {
+        if let localID,
+           let phAsset = PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil).firstObject,
+           let loc = phAsset.location {
+            return loc
+        }
+        guard let raw = rawLocation,
+              let data = raw.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Double],
+              let lat = json["lat"], let lng = json["lng"] else { return nil }
+        return CLLocation(latitude: lat, longitude: lng)
     }
 
     /// 仅用于显示/播放：PHImageManager 返回系统缓存的 PHLivePhoto，不写回、不上传。
