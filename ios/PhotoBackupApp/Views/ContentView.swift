@@ -15,7 +15,6 @@ private struct RootView: View {
     @ObservedObject var app: AppState
     @ObservedObject var auth: AuthService
     @State private var selection: AssetSelection?
-    @State private var showDownloads = false
     @State private var tabSelection = 0
 
     var body: some View {
@@ -27,7 +26,11 @@ private struct RootView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .openAssetDetail)) { output in
-            if let id = output.object as? String { selection = AssetSelection(id: id) }
+            if let target = output.object as? AssetDetailTarget {
+                selection = AssetSelection(id: target.assetID, ids: target.ids)
+            } else if let id = output.object as? String {
+                selection = AssetSelection(id: id, ids: [id])
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NetworkService.unauthorizedNotification)) { _ in
             selection = nil
@@ -36,27 +39,7 @@ private struct RootView: View {
             tabSelection = 1
         }
         .fullScreenCover(item: $selection) { item in
-            NavigationStack {
-                DetailView(vm: DetailViewModel(assetID: item.id, baseURL: app.baseURL))
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { self.selection = nil }
-                        }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button {
-                                self.showDownloads = true
-                            } label: {
-                                Image(systemName: "arrow.down.to.line")
-                                    .font(.system(size: 20))
-                            }
-                            .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityLabel("下载队列")
-                        }
-                    }
-                    .sheet(isPresented: $showDownloads) {
-                        DownloadQueueView(vm: DownloadQueueViewModel(baseURL: app.baseURL))
-                    }
-            }
+            PhotoDetailPager(ids: item.ids, initialID: item.id, baseURL: app.baseURL)
         }
     }
 
@@ -120,4 +103,11 @@ private struct SettingsHost: View {
 
 struct AssetSelection: Identifiable {
     let id: String
+    var ids: [String] = []
+}
+
+/// 「打开详情」通知载荷：当前浏览列表的全部资产 id（全屏左右滑动切换）+ 被点中的那个。
+struct AssetDetailTarget {
+    let ids: [String]
+    let assetID: String
 }

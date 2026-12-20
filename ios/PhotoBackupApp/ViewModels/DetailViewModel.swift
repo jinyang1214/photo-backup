@@ -21,6 +21,7 @@ final class DetailViewModel: ObservableObject {
     private let network: NetworkService
     private let baseURL: String
     private let assetID: String
+    private var didLoad = false
 
     init(assetID: String, baseURL: String, network: NetworkService = .shared) {
         self.assetID = assetID
@@ -47,9 +48,19 @@ final class DetailViewModel: ObservableObject {
         resources.contains { $0.type == .video }
     }
 
+    /// 全屏翻页时同一页可能反复 onAppear（左右滑动回来）：只加载一次，避免重复请求闪烁。
+    func loadIfNeeded() async {
+        guard !didLoad else { return }
+        await load()
+    }
+
     func load() async {
         isLoading = true
         errorMessage = nil
+        defer {
+            isLoading = false
+            didLoad = true
+        }
         do {
             let detail: Asset = try await network.request(baseURL: baseURL, path: "/assets/\(assetID)")
             let list: ResourceListData = try await network.request(
@@ -70,7 +81,6 @@ final class DetailViewModel: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
-        isLoading = false
     }
 
     /// 仅用于显示/播放：PHImageManager 返回系统缓存的 PHLivePhoto，不写回、不上传。

@@ -515,7 +515,10 @@ struct MonthDetailView: View {
                                 isVideo: app.isVideo(asset),
                                 side: PhotoGridSpec.side
                             ) {
-                                NotificationCenter.default.post(name: .openAssetDetail, object: asset.id)
+                                NotificationCenter.default.post(
+                                    name: .openAssetDetail,
+                                    object: AssetDetailTarget(ids: cloudItems.map(\.id), assetID: asset.id)
+                                )
                             }
                         }
                     }
@@ -590,7 +593,14 @@ struct LocalPhotoGridView: View {
     @MainActor
     private func open(_ photo: LocalPhoto) {
         if let asset = app.assets.first(where: { $0.localIdentifier == photo.id }) {
-            NotificationCenter.default.post(name: .openAssetDetail, object: asset.id)
+            // 全屏左右滑动按本机列表顺序切换（只包含已备份、有服务端资产的项）。
+            let ids = photos.compactMap { p in
+                app.assets.first(where: { $0.localIdentifier == p.id })?.id
+            }
+            NotificationCenter.default.post(
+                name: .openAssetDetail,
+                object: AssetDetailTarget(ids: ids, assetID: asset.id)
+            )
         } else {
             previewPhoto = photo
         }

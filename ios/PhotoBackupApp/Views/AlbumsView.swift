@@ -168,7 +168,10 @@ struct AlbumDetailView: View {
                             isVideo: app.isVideo(asset),
                             side: PhotoGridSpec.side
                         ) {
-                            NotificationCenter.default.post(name: .openAssetDetail, object: asset.id)
+                            NotificationCenter.default.post(
+                                name: .openAssetDetail,
+                                object: AssetDetailTarget(ids: items.map(\.id), assetID: asset.id)
+                            )
                         }
                     }
                 }
