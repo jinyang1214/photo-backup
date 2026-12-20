@@ -11,15 +11,15 @@ enum PhotoGridSpec {
     /// 网格外围左右各留的边距。
     static let padding: CGFloat = 2
 
-    /// 单元格边长 = (屏宽 - 左右边距 - 列间距) / 3，向下取整。
-    @MainActor
-    static var side: CGFloat {
-        let usable = UIScreen.main.bounds.width - padding * 2 - spacing * CGFloat(columnCount - 1)
+    /// 单元格边长 = (容器宽度 - 左右边距 - 列间距) / 3，向下取整。
+    /// 宽度由 GeometryReader 实测传入，不用 UIScreen.main.bounds（iOS 26+ 该 API 不稳定，
+    /// 可能返回 0 或半宽，导致网格按错误边长布局、卡片变小甚至互相重叠）。
+    static func side(for width: CGFloat) -> CGFloat {
+        let usable = width - padding * 2 - spacing * CGFloat(columnCount - 1)
         return max(60, floor(usable / CGFloat(columnCount)))
     }
 
-    @MainActor
-    static var columns: [GridItem] {
+    static func columns(side: CGFloat) -> [GridItem] {
         Array(repeating: GridItem(.fixed(side), spacing: spacing), count: columnCount)
     }
 }

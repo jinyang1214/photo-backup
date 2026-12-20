@@ -21,21 +21,34 @@ struct TimelineView: View {
     @State private var space: Space = .local
     @State private var layoutMode: LayoutMode = .time
 
+    /// 月份卡片边长：由容器实测宽度计算（GeometryReader 传入），不用 UIScreen.main.bounds。
+    private static func cardSide(for width: CGFloat) -> CGFloat {
+        let usable = width - 12 * 2 - 12
+        return max(80, floor(usable / 2))
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if app.photos.needsFullAccess {
-                        LimitedAccessBanner { app.photos.openSystemSettings() }
+            GeometryReader { geo in
+                let side = Self.cardSide(for: geo.size.width)
+                VStack(spacing: 0) {
+                    // 备份状态条 + 本机/云空间标签固定在顶部，不随列表滚动：
+                    // 既不改变原有视觉顺序，也彻底避开滚动容器对点击手势的干扰。
+                    pinnedHeader
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if app.photos.needsFullAccess {
+                                LimitedAccessBanner { app.photos.openSystemSettings() }
+                            }
+                            content(side: side)
+                                .id(space)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 6)
+                        .padding(.bottom, 16)
                     }
-                    BackupStatusBar(stats: app.stats, errorMessage: app.errorMessage) {
-                        NotificationCenter.default.post(name: .openBackupQueue, object: nil)
-                    }
-                    spaceTabs
-                    content
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
             }
             .background(DSColor.background)
             .navigationTitle("照片")
@@ -69,36 +82,37 @@ struct TimelineView: View {
         }
     }
 
-    // MARK: - 顶部：本机 / 云空间
+    // MARK: - 顶部：备份状态条 + 本机 / 云空间
 
-    /// 本机 / 云空间切换：整块区域都可点（contentShape），用 onTapGesture 而非 Button，
-    /// 避免 SwiftUI 按钮在滚动容器/导航返回后被吞点击导致"点了没反应"。
+    private var pinnedHeader: some View {
+        VStack(spacing: 10) {
+            BackupStatusBar(stats: app.stats, errorMessage: app.errorMessage) {
+                NotificationCenter.default.post(name: .openBackupQueue, object: nil)
+            }
+            spaceTabs
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 2)
+        .background(DSColor.background)
+    }
+
+    /// 本机 / 云空间切换：固定顶部、整块可点（原生 Button + 足够大的命中区域 + 优先级手势兜底）。
     private var spaceTabs: some View {
         HStack(spacing: 0) {
             ForEach(Space.allCases, id: \.self) { item in
-                let selected = space == item
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title)
-                        .font(.system(size: 22, weight: selected ? .bold : .regular))
-                        .foregroundStyle(selected ? DSColor.fg : DSColor.meta)
-                    Capsule()
-                        .fill(selected ? DSColor.accent : Color.clear)
-                        .frame(width: 24, height: 3)
+                SpaceTabButton(title: item.title, selected: space == item) {
+                    select(item)
                 }
-                .padding(.trailing, 28)
-                .padding(.top, 6)
-                .padding(.bottom, 4)
-                .frame(minHeight: 48, alignment: .bottomLeading)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    if space != item { space = item }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : [.isButton])
-                .accessibilityAction { space = item }
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private func select(_ target: Space) {
+        guard target != space else { return }
+        space = target
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     private var layoutToggle: some View {
@@ -127,11 +141,11 @@ struct TimelineView: View {
     // MARK: - 内容
 
     @ViewBuilder
-    private var content: some View {
+    private func content(side: CGFloat) -> some View {
         switch space {
         case .cloud:
             if app.isLoading && app.assets.isEmpty {
-                gridSkeleton
+                gridSkeleton(side: side)
             } else if app.assets.isEmpty {
                 StatePlaceholder(
                     symbol: "photo.stack",
@@ -140,7 +154,7 @@ struct TimelineView: View {
                     actionTitle: "一键备份"
                 ) { app.startBackup() }
             } else if layoutMode == .time {
-                timeContent(cloudSections)
+                timeContent(cloudSections, side: side)
             } else {
                 cloudAlbumContent
             }
@@ -152,23 +166,14 @@ struct TimelineView: View {
                     message: "系统相册中没有可显示的照片或视频，或尚未授予相册访问权限。"
                 )
             } else if layoutMode == .time {
-                timeContent(localSections)
+                timeContent(localSections, side: side)
             } else {
                 localAlbumContent
             }
         }
     }
 
-    /// 月份卡片边长：页面左右各 12 内边距、两列间距 12，对半分 → 严格 1:1。
-    /// 不用 aspectRatio 约束（在 LazyVGrid 里高度提案为空时会被封面图自身比例撑开）。
-    @MainActor
-    private var cardSide: CGFloat {
-        let usable = UIScreen.main.bounds.width - 12 * 2 - 12
-        return max(80, floor(usable / 2))
-    }
-
-    private func timeContent(_ sections: [PhotoYearSection]) -> some View {
-        let side = cardSide
+    private func timeContent(_ sections: [PhotoYearSection], side: CGFloat) -> some View {
         return VStack(alignment: .leading, spacing: 16) {
             ForEach(sections) { section in
                 VStack(alignment: .leading, spacing: 10) {
@@ -248,8 +253,7 @@ struct TimelineView: View {
         .contentShape(Rectangle())
     }
 
-    private var gridSkeleton: some View {
-        let side = cardSide
+    private func gridSkeleton(side: CGFloat) -> some View {
         return LazyVGrid(
             columns: [
                 GridItem(.fixed(side), spacing: 12, alignment: .top),
@@ -349,6 +353,36 @@ struct TimelineView: View {
             LocalAlbum(id: "recent", title: "最近添加", symbol: "clock",
                        count: recent.count, coverIdentifiers: covers(recent))
         ]
+    }
+}
+
+/// 顶部空间标签按钮：原生 Button + 大命中区域 + 优先级点击手势兜底（避免滚动/导航层吞掉点击）。
+private struct SpaceTabButton: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 22, weight: selected ? .bold : .regular))
+                    .foregroundStyle(selected ? DSColor.fg : DSColor.meta)
+                Capsule()
+                    .fill(selected ? DSColor.accent : Color.clear)
+                    .frame(width: 24, height: 3)
+            }
+            .padding(.trailing, 20)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
+            .frame(minWidth: 96, minHeight: 48, alignment: .bottomLeading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .highPriorityGesture(TapGesture().onEnded { action() })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : [.isButton])
     }
 }
 
@@ -505,34 +539,37 @@ struct MonthDetailView: View {
                     .navigationBarTitleDisplayMode(.inline)
             }
         } else {
-            ScrollView {
-                if cloudItems.isEmpty {
-                    StatePlaceholder(
-                        symbol: "photo.stack",
-                        title: "这个月没有照片",
-                        message: "照片可能尚未备份完成。"
-                    )
-                    .padding(.top, 48)
-                } else {
-                    LazyVGrid(columns: PhotoGridSpec.columns, spacing: PhotoGridSpec.spacing) {
-                        ForEach(cloudItems) { asset in
-                            PhotoTile(
-                                asset: asset,
-                                state: app.state(for: asset),
-                                isVideo: app.isVideo(asset),
-                                side: PhotoGridSpec.side
-                            ) {
-                                let items = cloudItems.map {
-                                    PhotoViewerItem(asset: $0, isVideo: app.isVideo($0))
+            GeometryReader { geo in
+                let side = PhotoGridSpec.side(for: geo.size.width)
+                ScrollView {
+                    if cloudItems.isEmpty {
+                        StatePlaceholder(
+                            symbol: "photo.stack",
+                            title: "这个月没有照片",
+                            message: "照片可能尚未备份完成。"
+                        )
+                        .padding(.top, 48)
+                    } else {
+                        LazyVGrid(columns: PhotoGridSpec.columns(side: side), spacing: PhotoGridSpec.spacing) {
+                            ForEach(cloudItems) { asset in
+                                PhotoTile(
+                                    asset: asset,
+                                    state: app.state(for: asset),
+                                    isVideo: app.isVideo(asset),
+                                    side: side
+                                ) {
+                                    let items = cloudItems.map {
+                                        PhotoViewerItem(asset: $0, isVideo: app.isVideo($0))
+                                    }
+                                    NotificationCenter.default.post(
+                                        name: .openAssetDetail,
+                                        object: AssetDetailTarget(items: items, assetID: asset.id)
+                                    )
                                 }
-                                NotificationCenter.default.post(
-                                    name: .openAssetDetail,
-                                    object: AssetDetailTarget(items: items, assetID: asset.id)
-                                )
                             }
                         }
+                        .padding(PhotoGridSpec.padding)
                     }
-                    .padding(PhotoGridSpec.padding)
                 }
             }
             .background(DSColor.background)
@@ -585,13 +622,16 @@ struct LocalPhotoGridView: View {
     let photos: [LocalPhoto]
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: PhotoGridSpec.columns, spacing: PhotoGridSpec.spacing) {
-                ForEach(photos) { photo in
-                    LocalPhotoTile(photo: photo, side: PhotoGridSpec.side) { open(photo) }
+        GeometryReader { geo in
+            let side = PhotoGridSpec.side(for: geo.size.width)
+            ScrollView {
+                LazyVGrid(columns: PhotoGridSpec.columns(side: side), spacing: PhotoGridSpec.spacing) {
+                    ForEach(photos) { photo in
+                        LocalPhotoTile(photo: photo, side: side) { open(photo) }
+                    }
                 }
+                .padding(PhotoGridSpec.padding)
             }
-            .padding(PhotoGridSpec.padding)
         }
         .background(DSColor.background)
     }
