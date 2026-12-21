@@ -34,6 +34,10 @@ final class AppState: ObservableObject {
 
     private let network: NetworkService
     private var cancellables = Set<AnyCancellable>()
+    /// 云空间清单加载：(1) 同一时刻只有一个加载任务，新的加载会取消旧任务并接管；
+    /// (2) 每次加载带自增序号，旧任务即使晚到也不会覆盖新结果（避免多个 reset 把列表打回第一页）。
+    private var cloudLoadTask: Task<Void, Never>?
+    private var cloudLoadSeq = 0
 
     /// 依赖的 Service 均为 @MainActor，其构造必须在 MainActor 隔离上下文进行。
     /// 默认参数会在调用点（非隔离）求值，故改为可选并在 init 体内构造（Swift 6 并发检查）。
@@ -107,7 +111,11 @@ final class AppState: ObservableObject {
         photos.refreshAuthorization()
         refreshMediaTypes()
         await auth.resolveEndpoint()
-        await loadAssets(reset: true)
+        // 已拿到云空间清单或正在加载时，不因切回标签页/视图重建再次重置（否则会把翻到一半的列表打回第一页）；
+        // 需要最新清单由下拉刷新、切换写入位置、备份完成后触发。
+        if assets.isEmpty && !isLoading {
+            await loadAssets(reset: true)
+        }
         await loadStats()
     }
 
@@ -130,54 +138,74 @@ final class AppState: ObservableObject {
         return videoLocalIdentifiers.contains(id)
     }
 
+    /// 拉取云空间清单（服务端按页返回，按 nextCursor 自动翻完所有页）。
+    /// 整个翻页循环放在独立 Task 中执行，并采用「单飞 + 序号」：
+    /// - 同一时刻只有一个加载在跑；新的加载会取消旧的，不会出现多个循环反复 reset、互相覆盖把列表打回第一页；
+    /// - 只有当前序号的加载才能写回 assets，旧任务晚到也不会覆盖新结果；
+    /// - 视图 .task / .refreshable 被取消不影响翻页继续（加载完成后自行收尾 isLoading）。
     func loadAssets(reset: Bool) async {
         guard auth.isPaired, !auth.activeBaseURL.isEmpty else { return }
+        cloudLoadSeq += 1
+        let seq = cloudLoadSeq
+        cloudLoadTask?.cancel()
         isLoading = true
         errorMessage = nil
         let base = auth.activeBaseURL
         let token = auth.activeToken
-        var collected: [Asset] = reset ? [] : assets
-        var seen = Set(collected.map(\.id))
-        if reset {
-            nextCursor = ""
-            hasMore = false
-        }
-        var cursor: String? = reset ? nil : (nextCursor.isEmpty ? nil : nextCursor)
+        let seedAssets: [Asset] = reset ? [] : assets
+        let seedCursor: String = reset ? "" : nextCursor
 
-        do {
-            while true {
-                var query: [URLQueryItem]? = nil
-                if let cursor, !cursor.isEmpty {
-                    query = [URLQueryItem(name: "since", value: cursor)]
+        let task = Task.detached(priority: .userInitiated) { [weak self] () -> Void in
+            var collected = seedAssets
+            var seen = Set(collected.map(\.id))
+            var cursor = seedCursor
+            var done = false
+            do {
+                while !done {
+                    if Task.isCancelled { return }
+                    var query: [URLQueryItem]? = nil
+                    if !cursor.isEmpty {
+                        query = [URLQueryItem(name: "since", value: cursor)]
+                    }
+                    let list: AssetListData = try await NetworkService.shared.requestPersistent(
+                        baseURL: base, path: "/assets", query: query, token: token
+                    )
+                    if Task.isCancelled { return }
+                    let fresh = list.assets.filter { seen.insert($0.id).inserted }
+                    collected.append(contentsOf: fresh)
+                    let next = list.nextCursor
+                    done = next.isEmpty || list.assets.isEmpty || next == cursor
+                    cursor = done ? "" : next
+                    let snapshot = collected
+                    let cursorSnapshot = cursor
+                    let hasMoreSnapshot = !done
+                    await MainActor.run {
+                        guard let self, self.cloudLoadSeq == seq else { return }
+                        self.assets = snapshot
+                        self.nextCursor = cursorSnapshot
+                        self.hasMore = hasMoreSnapshot
+                    }
                 }
-                // 分页请求走 requestPersistent（detached）：即使外层 .task / .refreshable 被取消，
-                // 也不会把翻页中的请求中断成 cancelled，保证能一页页把全部云端照片取完。
-                let list: AssetListData = try await network.requestPersistent(
-                    baseURL: base, path: "/assets", query: query, token: token
-                )
-                // 服务端每页默认 200 条（当前主机设为 50 条）：只请求第一页会出现
-                // 「已备份 455 张、云空间只显示 200 张」。这里按 nextCursor 连续翻页取完全部资产，
-                // 按 id 去重，并边取边刷新列表。
-                let fresh = list.assets.filter { seen.insert($0.id).inserted }
-                collected.append(contentsOf: fresh)
-                assets = collected
-                let next = list.nextCursor
-                if next.isEmpty || list.assets.isEmpty || next == cursor {
-                    nextCursor = ""
-                    hasMore = false
-                    break
+                await MainActor.run {
+                    guard let self, self.cloudLoadSeq == seq else { return }
+                    self.isLoading = false
                 }
-                nextCursor = next
-                hasMore = true
-                cursor = next
-            }
-        } catch {
-            // 翻页途中被取消（切换页面/刷新）不当作同步失败；保留已取到的部分，下次刷新补齐。
-            if !Task.isCancelled {
-                errorMessage = error.localizedDescription
+            } catch {
+                await MainActor.run {
+                    guard let self, self.cloudLoadSeq == seq else { return }
+                    self.isLoading = false
+                    // 被更新的加载取消 / 视图切换取消：不弹「同步失败」，保留已取到的清单。
+                    let ns = error as NSError
+                    let cancelled = Task.isCancelled
+                        || (ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled)
+                    if !cancelled {
+                        self.errorMessage = error.localizedDescription
+                    }
+                }
             }
         }
-        isLoading = false
+        cloudLoadTask = task
+        await task.value
     }
 
     func loadStats() async {

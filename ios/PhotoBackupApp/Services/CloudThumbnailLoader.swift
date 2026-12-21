@@ -12,6 +12,30 @@ actor CloudThumbnailLoader {
     private let memory = NSCache<NSString, UIImage>()
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
     private let maxPixel = 640
+    /// 同时最多 2 个原图下载任务在跑：云空间没有独立缩略图资源，封面/网格要下原图再压小图，
+    /// 并发过多会把公司主机上行占满，封面二三十秒才出，还会把清单翻页请求拖慢。其余排队等待。
+    private let maxConcurrentDownloads = 2
+    private var activeDownloads = 0
+    private var downloadWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func acquireDownloadSlot() async {
+        if activeDownloads < maxConcurrentDownloads {
+            activeDownloads += 1
+            return
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            downloadWaiters.append(cont)
+        }
+    }
+
+    private func releaseDownloadSlot() {
+        if downloadWaiters.isEmpty {
+            activeDownloads = max(0, activeDownloads - 1)
+        } else {
+            // 直接把名额交给队首等待者，activeDownloads 不变。
+            downloadWaiters.removeFirst().resume()
+        }
+    }
 
     /// 同一资源只生成一份 640px 缩略图（内存 + 磁盘缓存），并发请求复用同一个下载任务。
     func thumbnail(assetID: String, baseURL: String, token: String?) async -> UIImage? {
@@ -28,9 +52,12 @@ actor CloudThumbnailLoader {
 
         let px = maxPixel
         let task = Task<UIImage?, Never> {
-            await Self.downloadAndMakeThumbnail(
+            await self.acquireDownloadSlot()
+            let image = await Self.downloadAndMakeThumbnail(
                 assetID: assetID, baseURL: baseURL, token: token, cacheURL: cacheURL, maxPixel: px
             )
+            await self.releaseDownloadSlot()
+            return image
         }
         inFlight[assetID] = task
         let image = await task.value
