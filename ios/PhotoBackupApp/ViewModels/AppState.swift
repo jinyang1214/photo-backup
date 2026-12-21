@@ -146,16 +146,18 @@ final class AppState: ObservableObject {
 
         do {
             while true {
-                if Task.isCancelled { break }
                 var query: [URLQueryItem]? = nil
                 if let cursor, !cursor.isEmpty {
                     query = [URLQueryItem(name: "since", value: cursor)]
                 }
-                let list: AssetListData = try await network.request(
+                // 分页请求走 requestPersistent（detached）：即使外层 .task / .refreshable 被取消，
+                // 也不会把翻页中的请求中断成 cancelled，保证能一页页把全部云端照片取完。
+                let list: AssetListData = try await network.requestPersistent(
                     baseURL: base, path: "/assets", query: query, token: token
                 )
-                // 服务端每页默认 200 条：只请求第一页会出现「已备份 455 张、云空间只显示 200 张」。
-                // 这里按 nextCursor 连续翻页取完全部资产，按 id 去重，并边取边刷新列表。
+                // 服务端每页默认 200 条（当前主机设为 50 条）：只请求第一页会出现
+                // 「已备份 455 张、云空间只显示 200 张」。这里按 nextCursor 连续翻页取完全部资产，
+                // 按 id 去重，并边取边刷新列表。
                 let fresh = list.assets.filter { seen.insert($0.id).inserted }
                 collected.append(contentsOf: fresh)
                 assets = collected
@@ -189,7 +191,12 @@ final class AppState: ObservableObject {
             // 成功刷新即清掉上一次的残留错误提示（例如请求被取消的 cancelled）。
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            // 视图切换导致 .task 被取消时也会抛 cancelled：不弹「同步失败」误导用户。
+            let ns = error as NSError
+            let cancelled = Task.isCancelled || (ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled)
+            if !cancelled {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 

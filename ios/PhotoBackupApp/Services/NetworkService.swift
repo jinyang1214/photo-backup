@@ -48,6 +48,48 @@ final class NetworkService {
         return try decodeEnvelope(data, response: response)
     }
 
+    /// 云空间分页同步专用：把单页 GET 放进 detached Task 里执行，**不受外层 Swift 任务取消影响**。
+    /// 背景：SwiftUI 的 .task / .refreshable 在视图重建、切页、松手刷新时会取消所在 Task，
+    /// 进行中的 URLSession 请求随即以 cancelled(-999) 中断——表现为「第一页显示出来了，
+    /// 翻第二页时同步失败：cancelled」。放到 detached 里后，外层取消也阻止不了每页取回。
+    func requestPersistent<T: Decodable>(
+        baseURL: String,
+        path: String,
+        query: [URLQueryItem]? = nil,
+        token explicitToken: String? = nil
+    ) async throws -> T {
+        let token = explicitToken ?? KeychainStore.load()
+        guard let token else { throw APIError.unauthorized }
+        let fullPath = "/api/v1" + path
+        let result: (data: Data, status: Int)
+        do {
+            result = try await Task.detached(priority: .userInitiated) { () -> (Data, Int) in
+                guard var components = URLComponents(string: baseURL + fullPath) else {
+                    throw APIError.badRequest("URL 构造失败")
+                }
+                components.queryItems = query
+                guard let url = components.url else { throw APIError.badRequest("URL 构造失败") }
+                var req = URLRequest(url: url)
+                req.httpMethod = "GET"
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+                req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                guard let http = resp as? HTTPURLResponse else { throw APIError.transport("响应不是 HTTP") }
+                return (data, http.statusCode)
+            }.value
+        } catch let e as APIError {
+            throw e
+        } catch {
+            throw APIError.transport(error.localizedDescription)
+        }
+        if result.status == 401 && explicitToken == nil {
+            NotificationCenter.default.post(name: Self.unauthorizedNotification, object: nil)
+            throw APIError.unauthorized
+        }
+        return try decodeEnvelope(result.data, response: nil)
+    }
+
     // MARK: - 配对端点（无鉴权）
 
     func requestWithoutAuth<T: Decodable>(
@@ -187,7 +229,7 @@ final class NetworkService {
         }
     }
 
-    private func decodeEnvelope<T: Decodable>(_ data: Data, response: HTTPURLResponse) throws -> T {
+    private func decodeEnvelope<T: Decodable>(_ data: Data, response: HTTPURLResponse? = nil) throws -> T {
         let envelope: APIEnvelope<T>
         do {
             envelope = try decoder.decode(APIEnvelope<T>.self, from: data)
