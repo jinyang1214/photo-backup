@@ -30,29 +30,23 @@ struct TimelineView: View {
 
     var body: some View {
         NavigationStack {
-            GeometryReader { geo in
-                let side = Self.cardSide(for: geo.size.width)
-                VStack(spacing: 0) {
-                    // 备份状态条 + 本机/云空间标签固定在顶部，不随列表滚动：
-                    // 既不改变原有视觉顺序，也彻底避开滚动容器对点击手势的干扰。
-                    pinnedHeader
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            if app.photos.needsFullAccess {
-                                LimitedAccessBanner { app.photos.openSystemSettings() }
-                            }
-                            content(side: side)
-                                .id(space)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 6)
-                        .padding(.bottom, 16)
+            VStack(spacing: 0) {
+                // 备份状态条 + 有限权限提示 + 本机/云空间 + 按时间/按相册 固定在顶部，
+                // 不随照片流滚动：保持点击手势链稳定，同时让照片流铺满剩余空间。
+                pinnedHeader
+                // 按时间 = iOS 图库风格 3 列照片流（复用月内网格组件：点开看图 / 长按多选）；
+                // 按相册 = 保留原分类相簿列表。两者都不改数据流与看图底层。
+                ZStack {
+                    if layoutMode == .time {
+                        photoStream
+                    } else {
+                        albumList
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(DSColor.background)
-            .navigationTitle("照片")
+            .navigationTitle("图库")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -100,14 +94,21 @@ struct TimelineView: View {
 
     private var pinnedHeader: some View {
         VStack(spacing: 10) {
+            if app.photos.needsFullAccess {
+                LimitedAccessBanner { app.photos.openSystemSettings() }
+            }
             BackupStatusBar(stats: app.stats, errorMessage: app.errorMessage) {
                 NotificationCenter.default.post(name: .openBackupQueue, object: nil)
             }
-            spaceTabs
+            HStack(spacing: 12) {
+                spaceTabs
+                    .frame(maxWidth: .infinity)
+                layoutToggle
+            }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
-        .padding(.bottom, 2)
+        .padding(.bottom, 8)
         .background(DSColor.background)
     }
 
@@ -201,6 +202,97 @@ struct TimelineView: View {
         }
     }
 
+    // MARK: - 首页内容：3 列照片流（按时间）/ 相簿列表（按相册）
+
+    /// 按时间：iOS 图库风格 3 列照片流。
+    /// 直接复用月内网格组件（点开进全屏看图、长按多选、批量备份/下载/删除），
+    /// 因此这里只负责选择数据源与空态，完全不碰数据流与看图底层。
+    @ViewBuilder
+    private var photoStream: some View {
+        switch space {
+        case .local:
+            if app.localPhotos.isEmpty {
+                centeredPlaceholder(
+                    symbol: "photo.on.rectangle",
+                    title: "本机还没有照片",
+                    message: "系统相册中没有可显示的照片或视频，或尚未授予相册访问权限。"
+                )
+            } else {
+                LocalPhotoGridView(app: app, photos: app.localPhotos)
+            }
+        case .cloud:
+            if app.isLoading && app.assets.isEmpty {
+                cloudSkeleton
+            } else if app.assets.isEmpty {
+                centeredPlaceholder(
+                    symbol: "photo.stack",
+                    title: "云空间还没有照片",
+                    message: "点击一键备份，照片会与实况配对一起原样保存到 NAS。",
+                    actionTitle: "一键备份"
+                ) { app.startBackup() }
+            } else {
+                CloudAssetGrid(
+                    app: app,
+                    assets: app.assets,
+                    emptySymbol: "photo.stack",
+                    emptyTitle: "云空间还没有照片",
+                    emptyMessage: "照片可能尚未备份完成。"
+                )
+            }
+        }
+    }
+
+    /// 相簿列表：保留原分类相簿入口，仅去掉旧的顶部布局切换（已并入固定栏）。
+    @ViewBuilder
+    private var albumList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if space == .cloud {
+                    cloudAlbumContent
+                } else {
+                    localAlbumContent
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+            .padding(.bottom, 16)
+        }
+    }
+
+    private func centeredPlaceholder(
+        symbol: String,
+        title: String,
+        message: String,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) -> some View {
+        StatePlaceholder(
+            symbol: symbol,
+            title: title,
+            message: message,
+            actionTitle: actionTitle,
+            action: action
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var cloudSkeleton: some View {
+        GeometryReader { geo in
+            let side = PhotoGridSpec.side(for: geo.size.width)
+            ScrollView {
+                LazyVGrid(columns: PhotoGridSpec.columns(side: side), spacing: PhotoGridSpec.spacing) {
+                    ForEach(0..<12, id: \.self) { _ in
+                        DSColor.placeholder
+                            .frame(width: side, height: side)
+                            .clipShape(RoundedRectangle(cornerRadius: 2))
+                    }
+                }
+                .padding(PhotoGridSpec.padding)
+            }
+        }
+    }
+
     /// 云空间月份卡片封面的云端缩略图兜底（本机卡片返回 nil）。
     private func monthRemoteCover(_ month: PhotoMonthGroup) -> (@MainActor () async -> UIImage?)? {
         guard !month.isLocal, let assetID = month.coverAssetID else { return nil }
@@ -251,7 +343,6 @@ struct TimelineView: View {
 
     private var cloudAlbumContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack { Spacer(); layoutToggle }
             ForEach(cloudAlbums) { album in
                 NavigationLink(value: album) {
                     albumRow(title: album.title, count: album.count, coverIdentifiers: album.coverIdentifiers)
@@ -264,7 +355,6 @@ struct TimelineView: View {
 
     private var localAlbumContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack { Spacer(); layoutToggle }
             ForEach(localAlbums) { album in
                 NavigationLink(value: album) {
                     albumRow(title: album.title, count: album.count, coverIdentifiers: album.coverIdentifiers)
