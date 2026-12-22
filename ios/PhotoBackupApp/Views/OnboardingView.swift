@@ -24,12 +24,13 @@ struct OnboardingView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: DSSpacing.md) {
             Image(systemName: "server.rack")
-                .font(.system(size: 40))
+                .font(.system(size: 38, weight: .light))
                 .foregroundStyle(DSColor.accent)
+                .dsIconChip(tint: DSColor.accent, side: 84, radius: DSRadius.lg)
             Text("照片只存在你自己的设备里")
-                .font(.body)
+                .font(.callout.weight(.medium))
                 .foregroundStyle(DSColor.fg2)
                 .multilineTextAlignment(.center)
         }
@@ -45,18 +46,26 @@ struct OnboardingView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.body)
-                    .frame(minHeight: 44)
-                    .padding(.horizontal, 12)
-                    .background(DSColor.surface, in: RoundedRectangle(cornerRadius: 8))
+                    .frame(minHeight: 48)
+                    .padding(.horizontal, DSSpacing.md)
+                    .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.sm, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: DSRadius.sm, style: .continuous)
+                            .strokeBorder(DSColor.borderSoft, lineWidth: 0.5)
+                    }
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("配对码").font(.callout).foregroundStyle(DSColor.fg2)
                 SecureField("6 位配对码", text: $vm.pairCode)
                     .keyboardType(.numberPad)
                     .font(.body)
-                    .frame(minHeight: 44)
-                    .padding(.horizontal, 12)
-                    .background(DSColor.surface, in: RoundedRectangle(cornerRadius: 8))
+                    .frame(minHeight: 48)
+                    .padding(.horizontal, DSSpacing.md)
+                    .background(DSColor.surface, in: RoundedRectangle(cornerRadius: DSRadius.sm, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: DSRadius.sm, style: .continuous)
+                            .strokeBorder(DSColor.borderSoft, lineWidth: 0.5)
+                    }
             }
             if let error = vm.errorMessage {
                 HStack(spacing: 8) {

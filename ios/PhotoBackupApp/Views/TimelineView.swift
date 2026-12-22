@@ -112,14 +112,23 @@ struct TimelineView: View {
     }
 
     /// 本机 / 云空间切换：固定顶部、整块可点（原生 Button + 足够大的命中区域 + 优先级手势兜底）。
+    /// 视觉升级为 iOS 分段控件；手势链（Button + highPriorityGesture + contentShape）原样保留，避免点击被吞。
     private var spaceTabs: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             ForEach(Space.allCases, id: \.self) { item in
-                SpaceTabButton(title: item.title, selected: space == item) {
+                SpaceTabButton(
+                    title: item.title,
+                    symbol: item == .local ? "iphone" : "cloud",
+                    selected: space == item
+                ) {
                     select(item)
                 }
             }
-            Spacer(minLength: 0)
+        }
+        .padding(3)
+        .background(DSColor.surface, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(DSColor.borderSoft, lineWidth: 0.5)
         }
     }
 
@@ -130,26 +139,31 @@ struct TimelineView: View {
     }
 
     private var layoutToggle: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 2) {
             toggleButton(.time)
-            Text("|")
-                .font(.subheadline)
-                .foregroundStyle(DSColor.meta.opacity(0.5))
             toggleButton(.album)
+        }
+        .padding(3)
+        .background(DSColor.surface, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(DSColor.borderSoft, lineWidth: 0.5)
         }
     }
 
     private func toggleButton(_ mode: LayoutMode) -> some View {
-        Button {
+        let selected = layoutMode == mode
+        return Button {
             layoutMode = mode
         } label: {
             Text(mode.title)
-                .font(.subheadline.weight(layoutMode == mode ? .semibold : .regular))
-                .foregroundStyle(layoutMode == mode ? DSColor.fg : DSColor.meta)
-                .frame(minHeight: 32)
+                .font(.caption.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? DSColor.accent : DSColor.fg2)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 28)
+                .background(Capsule().fill(selected ? DSColor.background : Color.clear))
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(layoutMode == mode ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // MARK: - 内容
@@ -274,7 +288,7 @@ struct TimelineView: View {
     }
 
     private func albumRow(title: String, count: Int, coverIdentifiers: [String]) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: DSSpacing.md) {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(44), spacing: 2), count: 3), spacing: 2) {
                 ForEach(coverIdentifiers.prefix(9), id: \.self) { identifier in
                     AlbumCoverTile(
@@ -284,17 +298,23 @@ struct TimelineView: View {
                     )
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 Text(title).font(.headline).foregroundStyle(DSColor.fg)
                 Text(count > 9999 ? "1.2万+" : "\(count) 张")
                     .font(.caption).foregroundStyle(DSColor.meta)
+                    .monospacedDigit()
             }
-            Spacer()
-            Image(systemName: "chevron.right").foregroundStyle(DSColor.fg2)
+            Spacer(minLength: DSSpacing.sm)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DSColor.fg2)
+                .frame(width: 26, height: 26)
+                .background(DSColor.background.opacity(0.6), in: Circle())
         }
-        .padding(.vertical, 8)
-        .frame(minHeight: 44)
+        .padding(DSSpacing.sm + 2)
+        .frame(minHeight: 72)
         .contentShape(Rectangle())
+        .dsCard(radius: DSRadius.md)
     }
 
     private func gridSkeleton(side: CGFloat) -> some View {
@@ -308,7 +328,7 @@ struct TimelineView: View {
             ForEach(0..<4, id: \.self) { _ in
                 DSColor.placeholder
                     .frame(width: side, height: side)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .clipShape(RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous))
             }
         }
     }
@@ -402,25 +422,32 @@ struct TimelineView: View {
 }
 
 /// 顶部空间标签按钮：原生 Button + 大命中区域 + 优先级点击手势兜底（避免滚动/导航层吞掉点击）。
+/// 视觉为分段控件中的一档：选中态强调色底 + 图标，手势链与命中区保持不变。
 private struct SpaceTabButton: View {
     let title: String
+    let symbol: String
     let selected: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 22, weight: selected ? .bold : .regular))
-                    .foregroundStyle(selected ? DSColor.fg : DSColor.meta)
-                Capsule()
-                    .fill(selected ? DSColor.accent : Color.clear)
-                    .frame(width: 24, height: 3)
+                    .font(.subheadline.weight(selected ? .semibold : .regular))
             }
-            .padding(.trailing, 20)
-            .padding(.top, 4)
-            .padding(.bottom, 6)
-            .frame(minWidth: 96, minHeight: 48, alignment: .bottomLeading)
+            .foregroundStyle(selected ? DSColor.accent : DSColor.fg2)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(
+                Capsule().fill(selected ? DSColor.background : Color.clear)
+            )
+            .overlay {
+                if selected {
+                    Capsule().strokeBorder(DSColor.borderSoft, lineWidth: 0.5)
+                }
+            }
+            .shadow(color: selected ? .black.opacity(0.06) : .clear, radius: 2, y: 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -535,7 +562,11 @@ struct MonthCard: View {
         }
         .frame(width: side, height: side)
         .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+        }
         .task(id: month.id) { await loadCover() }
     }
 

@@ -13,7 +13,7 @@ struct BackupQueueView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: DSSpacing.xl) {
                     BackupStatusBar(stats: app.stats, errorMessage: app.errorMessage) {
                         showReport = true
                     }
@@ -35,12 +35,13 @@ struct BackupQueueView: View {
     }
 
     private var progressSection: some View {
-        VStack(spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
+        VStack(spacing: DSSpacing.md) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: DSSpacing.xs) {
                     Text("已备份").font(.caption).foregroundStyle(DSColor.fg2)
                     Text("\(app.stats?.readyCount ?? 0) / \(app.stats?.assetCount ?? 0)")
-                        .font(.system(.title2, design: .monospaced)).monospacedDigit()
+                        .font(.system(.title2, design: .monospaced, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(DSColor.fg)
                 }
                 Spacer()
                 if backup.isRunning {
@@ -49,8 +50,14 @@ struct BackupQueueView: View {
                         .frame(width: 44, height: 44)
                 }
             }
+            // 可视化进度条：以云端已备份 / 总数为基准，一眼看出完成度。
+            if let stats = app.stats, stats.assetCount > 0 {
+                ProgressView(value: Double(stats.readyCount), total: Double(stats.assetCount))
+                    .progressViewStyle(.linear)
+                    .tint(DSColor.accent)
+            }
             if let stats = app.stats {
-                HStack(spacing: 16) {
+                HStack(spacing: DSSpacing.sm) {
                     statCell("实况", "\(stats.livePhotoCount)")
                     statCell("部分备份", "\(stats.partialCount)")
                     statCell("失败", "\(stats.failedCount)")
@@ -114,8 +121,8 @@ struct BackupQueueView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(16)
-        .background(DSColor.surface, in: RoundedRectangle(cornerRadius: 12))
+        .padding(DSSpacing.lg)
+        .dsCard(radius: DSRadius.md)
     }
 
     private var runningTitle: String? {
@@ -163,14 +170,18 @@ struct BackupQueueView: View {
     }
 
     private func statCell(_ title: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: DSSpacing.xs - 1) {
             Text(title).font(.caption2).foregroundStyle(DSColor.fg2)
             Text(value)
-                .font(.system(.footnote, design: .monospaced))
+                .font(.system(.footnote, design: .monospaced, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(DSColor.fg)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity)
+        .padding(.vertical, DSSpacing.sm)
+        .background(DSColor.surfaceWarm, in: RoundedRectangle(cornerRadius: DSRadius.sm, style: .continuous))
     }
 
     private var controls: some View {
@@ -232,8 +243,8 @@ struct BackupQueueView: View {
                 }
             }
         }
-        .padding(16)
-        .background(DSColor.surface, in: RoundedRectangle(cornerRadius: 12))
+        .padding(DSSpacing.lg)
+        .dsCard(radius: DSRadius.md)
     }
 
     private func historyRow(_ record: TransferRecord) -> some View {

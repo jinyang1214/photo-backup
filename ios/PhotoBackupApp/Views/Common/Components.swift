@@ -8,11 +8,12 @@ struct BackupStatusBar: View {
 
     var body: some View {
         Button(action: onTap) {
-            HStack(spacing: 12) {
+            HStack(spacing: DSSpacing.md) {
                 Image(systemName: symbolName)
-                    .font(.system(size: 20))
+                    .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(tint)
-                VStack(alignment: .leading, spacing: 2) {
+                    .dsIconChip(tint: tint, side: 40, radius: DSRadius.pill)
+                VStack(alignment: .leading, spacing: DSSpacing.xs) {
                     Text(title)
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(DSColor.fg)
@@ -20,19 +21,25 @@ struct BackupStatusBar: View {
                         Text(subtitle)
                             .font(.caption)
                             .foregroundStyle(DSColor.fg2)
+                            .monospacedDigit()
                     }
                 }
-                Spacer()
+                Spacer(minLength: DSSpacing.sm)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 16))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(DSColor.fg2)
+                    .frame(width: 26, height: 26)
+                    .background(DSColor.background.opacity(0.6), in: Circle())
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.horizontal, DSSpacing.md)
+            .padding(.vertical, DSSpacing.sm + 2)
             .background(DSColor.surface, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(DSColor.borderSoft, lineWidth: 0.5)
+            }
         }
         .buttonStyle(.plain)
-        .frame(minHeight: 44)
+        .frame(minHeight: 56)
         .accessibilityLabel("备份状态，\(title)，点击查看详情")
     }
 
@@ -76,26 +83,30 @@ struct StatePlaceholder: View {
     var action: (() -> Void)?
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: DSSpacing.md) {
             Image(systemName: symbol)
-                .font(.system(size: 40))
-                .foregroundStyle(DSColor.fg2)
+                .font(.system(size: 34, weight: .light))
+                .foregroundStyle(DSColor.accent)
+                .dsIconChip(tint: DSColor.accent, side: 84, radius: DSRadius.lg)
             Text(title)
-                .font(.title2)
+                .font(.title3.weight(.semibold))
                 .foregroundStyle(DSColor.fg)
             Text(message)
-                .font(.body)
+                .font(.subheadline)
                 .foregroundStyle(DSColor.fg2)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             if let actionTitle, let action {
                 Button(action: action) {
                     Text(actionTitle)
+                        .font(.callout.weight(.semibold))
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
+                .padding(.top, DSSpacing.sm)
             }
         }
-        .padding(32)
+        .padding(DSSpacing.xl)
         .frame(maxWidth: .infinity)
     }
 }
@@ -105,22 +116,25 @@ struct LimitedAccessBanner: View {
     let onOpenSettings: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: DSSpacing.md) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 20))
+                .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(DSColor.warn)
-            VStack(alignment: .leading, spacing: 2) {
+                .dsIconChip(tint: DSColor.warn, side: 36)
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 Text("仅备份了部分照片")
                     .font(.callout.weight(.semibold))
                 Text("当前为有限照片权限，请授予所有照片以保证完整备份")
                     .font(.caption)
                     .foregroundStyle(DSColor.fg2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            Spacer(minLength: DSSpacing.sm)
             Button("去设置", action: onOpenSettings)
+                .font(.caption.weight(.semibold))
                 .frame(minHeight: 44)
         }
-        .padding(12)
-        .background(DSColor.surface, in: RoundedRectangle(cornerRadius: 12))
+        .padding(DSSpacing.sm + 2)
+        .dsCard(radius: DSRadius.md)
     }
 }

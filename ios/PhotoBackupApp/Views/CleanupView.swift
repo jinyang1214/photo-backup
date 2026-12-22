@@ -41,11 +41,14 @@ struct CleanupHomeView: View {
         VStack(spacing: 8) {
             ZStack {
                 Circle()
-                    .fill(DSColor.accent.opacity(0.14))
-                    .frame(width: 148, height: 148)
-                VStack(spacing: 2) {
+                    .fill(DSColor.accent.opacity(0.12))
+                    .frame(width: 152, height: 152)
+                Circle()
+                    .strokeBorder(DSColor.accent.opacity(0.22), lineWidth: 1)
+                    .frame(width: 152, height: 152)
+                VStack(spacing: DSSpacing.xs - 1) {
                     Text(Self.formatBytes(releasableBytes))
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(DSColor.accent)
                     Text("可释放空间")
@@ -85,12 +88,12 @@ struct CleanupHomeView: View {
         NavigationLink {
             destination
         } label: {
-            HStack(spacing: 14) {
+            HStack(spacing: DSSpacing.md) {
                 Image(systemName: symbol)
-                    .font(.system(size: 24))
+                    .font(.system(size: 21, weight: .semibold))
                     .foregroundStyle(tint)
-                    .frame(width: 34)
-                VStack(alignment: .leading, spacing: 4) {
+                    .dsIconChip(tint: tint, side: 42, radius: DSRadius.sm)
+                VStack(alignment: .leading, spacing: DSSpacing.xs) {
                     Text(title)
                         .font(.headline)
                         .foregroundStyle(DSColor.fg)
@@ -103,9 +106,9 @@ struct CleanupHomeView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DSColor.fg2)
             }
-            .padding(14)
-            .background(DSColor.surface, in: RoundedRectangle(cornerRadius: 14))
-            .frame(minHeight: 74)
+            .padding(DSSpacing.md + 2)
+            .frame(minHeight: 82)
+            .dsCard(radius: DSRadius.md)
         }
         .buttonStyle(.plain)
     }
@@ -118,8 +121,8 @@ struct CleanupHomeView: View {
                 .font(.caption)
                 .foregroundStyle(DSColor.fg2)
         }
-        .padding(12)
-        .background(DSColor.surface, in: RoundedRectangle(cornerRadius: 12))
+        .padding(DSSpacing.md)
+        .dsCard(radius: DSRadius.md)
     }
 
     @MainActor
