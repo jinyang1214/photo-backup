@@ -21,6 +21,8 @@ struct TimelineView: View {
     @State private var space: Space = .local
     @State private var layoutMode: LayoutMode = .time
     @State private var showCleanup = false
+    /// 本机系统相册列表（按相册视图用）：只读元数据，进入时/下拉刷新时加载。
+    @State private var systemAlbums: [SystemAlbum] = []
 
     /// 月份卡片边长：由容器实测宽度计算（GeometryReader 传入），不用 UIScreen.main.bounds。
     private static func cardSide(for width: CGFloat) -> CGFloat {
@@ -72,9 +74,13 @@ struct TimelineView: View {
             }
             .refreshable {
                 app.refreshMediaTypes()
+                loadSystemAlbums()
                 await app.loadAssets(reset: true)
             }
-            .task { await app.bootstrap() }
+            .task {
+                await app.bootstrap()
+                loadSystemAlbums()
+            }
             .navigationDestination(isPresented: $showCleanup) {
                 CleanupHomeView(app: app)
             }
@@ -86,6 +92,9 @@ struct TimelineView: View {
             }
             .navigationDestination(for: LocalAlbum.self) { album in
                 LocalAlbumDetailView(app: app, album: album)
+            }
+            .navigationDestination(for: SystemAlbum.self) { album in
+                SystemAlbumDetailView(app: app, album: album)
             }
         }
     }
@@ -242,22 +251,175 @@ struct TimelineView: View {
         }
     }
 
-    /// 相簿列表：保留原分类相簿入口，仅去掉旧的顶部布局切换（已并入固定栏）。
+    /// 相簿列表：本机=系统真实相册，云空间=原 4 分类；统一 3 列方形封面卡片。
     @ViewBuilder
     private var albumList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if space == .cloud {
-                    cloudAlbumContent
+        if space == .cloud {
+            cloudAlbumGrid
+        } else {
+            systemAlbumGrid
+        }
+    }
+
+    /// 后台读取系统相册元数据（PHAssetCollection 遍历较重），结果回主线程刷新 UI。
+    /// 只取元数据，不解码图像、不碰上传/备份链路。
+    private func loadSystemAlbums() {
+        Task.detached(priority: .userInitiated) {
+            let albums = SystemAlbumLoader.fetchSystemAlbums()
+            await MainActor.run { systemAlbums = albums }
+        }
+    }
+
+    /// 本机系统相册网格（参考 iOS 照片 App 的设备相簿）。
+    private var systemAlbumGrid: some View {
+        GeometryReader { geo in
+            let side = PhotoGridSpec.side(for: geo.size.width)
+            ScrollView {
+                if systemAlbums.isEmpty {
+                    centeredPlaceholder(
+                        symbol: "rectangle.stack",
+                        title: "还没有相册",
+                        message: "系统相册中没有可显示的相册，或尚未授予相册访问权限。"
+                    )
                 } else {
-                    localAlbumContent
+                    LazyVGrid(columns: PhotoGridSpec.columns(side: side), spacing: PhotoGridSpec.spacing) {
+                        ForEach(systemAlbums) { album in
+                            NavigationLink(value: album) {
+                                albumCard(
+                                    title: album.title,
+                                    count: album.count,
+                                    coverIdentifiers: album.coverIdentifiers,
+                                    side: side
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(album.title)，\(album.count) 张")
+                        }
+                    }
+                    .padding(PhotoGridSpec.padding)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
-            .padding(.bottom, 16)
         }
+    }
+
+    /// 云空间分类相簿网格：保留原 4 分类数据源，仅换成 3 列方形卡片样式。
+    private var cloudAlbumGrid: some View {
+        GeometryReader { geo in
+            let side = PhotoGridSpec.side(for: geo.size.width)
+            ScrollView {
+                LazyVGrid(columns: PhotoGridSpec.columns(side: side), spacing: PhotoGridSpec.spacing) {
+                    ForEach(cloudAlbums) { album in
+                        NavigationLink(value: album) {
+                            albumCard(
+                                title: album.title,
+                                count: album.count,
+                                coverIdentifiers: album.coverIdentifiers,
+                                side: side,
+                                remoteCover: { identifier in
+                                    cloudCover(for: identifier)
+                                }
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(album.title)，\(album.count) 张")
+                    }
+                }
+                .padding(PhotoGridSpec.padding)
+            }
+        }
+    }
+
+    /// 方形相册封面卡片：1 张大图 / 2 或 4 张拼贴，数量与名称压在左下角渐变上。
+    private func albumCard(
+        title: String,
+        count: Int,
+        coverIdentifiers: [String],
+        side: CGFloat,
+        remoteCover: ((String) -> (@MainActor () async -> UIImage?)?)? = nil
+    ) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            DSColor.placeholder
+            albumCoverCollage(
+                identifiers: coverIdentifiers,
+                side: side,
+                remoteCover: remoteCover
+            )
+            LinearGradient(
+                colors: [Color.black.opacity(0), Color.black.opacity(0.55)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(count > 9999 ? "1.2万+" : "\(count)")
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+            .padding(10)
+        }
+        .frame(width: side, height: side)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// 相册封面拼贴：1 张铺满、2 张左右、3 张主图+右侧双格、4 张 2x2。
+    @ViewBuilder
+    private func albumCoverCollage(
+        identifiers: [String],
+        side: CGFloat,
+        remoteCover: ((String) -> (@MainActor () async -> UIImage?)?)?
+    ) -> some View {
+        let ids = Array(identifiers.prefix(4))
+        if ids.count <= 1 {
+            if let first = ids.first {
+                coverCell(first, side: side, remoteCover: remoteCover)
+            }
+        } else if ids.count == 2 {
+            HStack(spacing: 1) {
+                ForEach(ids, id: \.self) { id in
+                    coverCell(id, side: (side - 1) / 2, remoteCover: remoteCover)
+                }
+            }
+        } else if ids.count == 3 {
+            HStack(spacing: 1) {
+                coverCell(ids[0], side: (side - 1) / 2, remoteCover: remoteCover)
+                VStack(spacing: 1) {
+                    ForEach(ids.dropFirst(), id: \.self) { id in
+                        coverCell(id, side: (side - 1) / 2, remoteCover: remoteCover)
+                    }
+                }
+            }
+        } else {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.fixed((side - 1) / 2), spacing: 1), count: 2),
+                spacing: 1
+            ) {
+                ForEach(ids, id: \.self) { id in
+                    coverCell(id, side: (side - 1) / 2, remoteCover: remoteCover)
+                }
+            }
+        }
+    }
+
+    private func coverCell(
+        _ identifier: String,
+        side: CGFloat,
+        remoteCover: ((String) -> (@MainActor () async -> UIImage?)?)?
+    ) -> some View {
+        AlbumCoverTile(
+            localIdentifier: identifier,
+            size: side,
+            remoteThumbnail: remoteCover?(identifier)
+        )
     }
 
     private func centeredPlaceholder(
@@ -727,6 +889,44 @@ struct MonthDetailView: View {
             .navigationTitle(month.detailTitle)
             .navigationBarTitleDisplayMode(.inline)
         }
+    }
+}
+
+// MARK: - 系统相册详情（本机「按相册」点进来的相册）
+
+/// 系统相册详情：复用本机 3 列网格（点开全屏看图、长按多选、批量备份/删除）。
+/// 成员口径：全部照片用本机全量，其余按相册成员 id 从 app.localPhotos 映射（元数据一致，不重复读 PHAsset）。
+struct SystemAlbumDetailView: View {
+    @ObservedObject var app: AppState
+    let album: SystemAlbum
+
+    @MainActor
+    private var photos: [LocalPhoto] {
+        if album.isAllPhotos {
+            return app.localPhotos
+        }
+        let ids = Set(album.memberIdentifiers)
+        return app.localPhotos.filter { ids.contains($0.id) }
+    }
+
+    var body: some View {
+        Group {
+            if photos.isEmpty {
+                ScrollView {
+                    StatePlaceholder(
+                        symbol: "rectangle.stack",
+                        title: "这个相册没有照片",
+                        message: "照片可能已从本机删除，或当前为有限照片权限。"
+                    )
+                    .padding(.top, 48)
+                }
+                .background(DSColor.background)
+            } else {
+                LocalPhotoGridView(app: app, photos: photos)
+            }
+        }
+        .navigationTitle(album.title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

@@ -109,3 +109,115 @@ struct AssetMetadata {
     let favorite: Bool
     let burstIdentifier: String?
 }
+
+// MARK: - 系统相册（本机「按相册」）
+
+/// 系统相册的轻量视图模型：相册名 + 资产数 + 封面 localIdentifier（最多 4 张）。
+/// 只由 PHAssetCollection / PHAsset 元数据构造，供首页展示；不含任何图像字节，
+/// 缩略图仍由 ThumbnailLoader 按 localIdentifier 取，绝不参与上传/还原链路。
+struct SystemAlbum: Identifiable, Hashable {
+    /// 智能相册用 PHAssetCollection.localIdentifier；「全部照片」用固定 id。
+    let id: String
+    let title: String
+    let count: Int
+    /// 封面资产（最多 4 张，最新在前），用于 1 张大图 / 2x2 拼贴。
+    let coverIdentifiers: [String]
+    /// true = 全部照片（虚拟相册，非 PHAssetCollection）。
+    let isAllPhotos: Bool
+
+    /// 智能相册成员的真实 localIdentifier（取全部，按创建日期倒序）。
+    /// 「全部照片」为空表示使用 app.localPhotos 全量。
+    let memberIdentifiers: [String]
+}
+
+/// 读取系统真实相册（智能相册 + 用户相册），只读元数据。
+/// 注意：全部方法为同步、线程安全；PHAssetCollection/PHAsset 的 fetch 仅取元数据，
+/// 不做图像解码（缩略图统一走 ThumbnailLoader），不影响上传/备份底层。
+enum SystemAlbumLoader {
+    /// 取最多 N 张封面 + 全部成员 id（按创建日期倒序）。
+    private static func members(of collection: PHAssetCollection, limit: Int) -> (covers: [String], all: [String], count: Int) {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.includeHiddenAssets = false
+        let result = PHAsset.fetchAssets(in: collection, options: options)
+        var covers: [String] = []
+        var all: [String] = []
+        all.reserveCapacity(result.count)
+        result.enumerateObjects { asset, index, _ in
+            let id = asset.localIdentifier
+            all.append(id)
+            if index < limit { covers.append(id) }
+        }
+        return (covers, all, result.count)
+    }
+
+    /// 全部照片（虚拟相册）：用全量 PHAsset，与本机照片流同一口径。
+    private static func allPhotos(coverLimit: Int) -> SystemAlbum {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.includeHiddenAssets = false
+        let result = PHAsset.fetchAssets(with: options)
+        var covers: [String] = []
+        result.enumerateObjects { asset, index, _ in
+            if index < coverLimit { covers.append(asset.localIdentifier) }
+        }
+        return SystemAlbum(
+            id: "system-all-photos", title: "全部照片", count: result.count,
+            coverIdentifiers: covers, isAllPhotos: true, memberIdentifiers: []
+        )
+    }
+
+    /// 读取系统相册列表：全部照片 + 智能相册 + 用户相册，过滤空相册。
+    /// 排序：全部照片置顶，其余按数量降序（与 iOS 照片 App 观感一致）。
+    static func fetchSystemAlbums(coverLimit: Int = 4) -> [SystemAlbum] {
+        var albums: [SystemAlbum] = [allPhotos(coverLimit: coverLimit)]
+
+        let smart = PHAssetCollection.fetchAssetCollections(
+            with: .smartAlbum, subtype: .any, options: nil
+        )
+        smart.enumerateObjects { collection, _, _ in
+            let m = members(of: collection, limit: coverLimit)
+            guard m.count > 0 else { return }
+            albums.append(SystemAlbum(
+                id: collection.localIdentifier,
+                title: collection.localizedTitle ?? "相册",
+                count: m.count,
+                coverIdentifiers: m.covers,
+                isAllPhotos: false,
+                memberIdentifiers: m.all
+            ))
+        }
+
+        let user = PHAssetCollection.fetchAssetCollections(
+            with: .album, subtype: .any, options: nil
+        )
+        user.enumerateObjects { collection, _, _ in
+            let m = members(of: collection, limit: coverLimit)
+            guard m.count > 0 else { return }
+            albums.append(SystemAlbum(
+                id: collection.localIdentifier,
+                title: collection.localizedTitle ?? "相册",
+                count: m.count,
+                coverIdentifiers: m.covers,
+                isAllPhotos: false,
+                memberIdentifiers: m.all
+            ))
+        }
+
+        // 去重（同一相册可能被多个 subtype 返回）：按 id 保留第一条。
+        var seen = Set<String>()
+        albums = albums.filter { seen.insert($0.id).inserted }
+
+        // 排序：全部照片置顶，其余按数量降序；数量相同按标题稳定排序。
+        let rest = albums.dropFirst().sorted {
+            if $0.count != $1.count { return $0.count > $1.count }
+            return $0.title < $1.title
+        }
+        return [albums[0]] + rest
+    }
+
+    /// 按相册 id 找到系统相册（用于详情页取成员）。
+    static func album(withIdentifier id: String, coverLimit: Int = 4) -> SystemAlbum? {
+        fetchSystemAlbums(coverLimit: coverLimit).first { $0.id == id }
+    }
+}
