@@ -16,6 +16,9 @@ import (
 //go:embed schema/001_init.sql
 var schemaSQL string
 
+//go:embed schema/002_fingerprint.sql
+var schemaV2SQL string
+
 // Querier 是 *sql.DB / *sql.Conn / *sql.Tx 的共同接口。
 // repository 全部接受 Querier，从而同时支持普通查询与事务内查询。
 type Querier interface {
@@ -62,11 +65,17 @@ func migrate(ctx context.Context, raw *sql.DB) error {
 	if err := raw.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read user_version: %w", err)
 	}
-	if version >= 1 {
-		return nil
+	if version < 1 {
+		if _, err := raw.ExecContext(ctx, schemaSQL); err != nil {
+			return fmt.Errorf("apply 001_init.sql: %w", err)
+		}
+		version = 1
 	}
-	if _, err := raw.ExecContext(ctx, schemaSQL); err != nil {
-		return fmt.Errorf("apply 001_init.sql: %w", err)
+	if version < 2 {
+		// 002：assets 新增可空 fingerprint 列（老库升级走 ALTER，新库同样依次执行 001→002）。
+		if _, err := raw.ExecContext(ctx, schemaV2SQL); err != nil {
+			return fmt.Errorf("apply 002_fingerprint.sql: %w", err)
+		}
 	}
 	return nil
 }

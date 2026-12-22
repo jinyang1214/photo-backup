@@ -94,6 +94,28 @@ func (r ResourceRepository) MarkUploading(ctx context.Context, q db.Querier, id 
 	return err
 }
 
+// ResetForNewContent 覆盖同一 (asset_id, type) 资源为新内容（照片被编辑后重传）：作废旧上传会话、
+// 重置进度与旧存储路径，由调用方再建新会话。旧 blob 留在内容寻址目录不作物理删除。
+func (r ResourceRepository) ResetForNewContent(ctx context.Context, q db.Querier, id string, size int64, sha string) error {
+	if _, err := q.ExecContext(ctx, "DELETE FROM upload_sessions WHERE resource_id=?", id); err != nil {
+		return err
+	}
+	_, err := q.ExecContext(ctx,
+		"UPDATE resources SET size=?, sha256=?, status='pending', offset=0, storage_path=NULL WHERE id=?",
+		size, sha, id)
+	return err
+}
+
+// ResetForReupload 使已 ready 但 blob 丢失的资源回到 pending（同内容重传，自愈）。
+func (r ResourceRepository) ResetForReupload(ctx context.Context, q db.Querier, id string) error {
+	if _, err := q.ExecContext(ctx, "DELETE FROM upload_sessions WHERE resource_id=?", id); err != nil {
+		return err
+	}
+	_, err := q.ExecContext(ctx,
+		"UPDATE resources SET status='pending', offset=0, storage_path=NULL WHERE id=?", id)
+	return err
+}
+
 // MarkReady 在 complete 事务内把资源标记为 ready 并写入 blob 相对路径。
 // 注意：database.md §5 的 resources DDL 无 updated_at 列，故此处不写时间戳
 // （§4.2 伪代码中的 updated_at=:now 与可建表 DDL 冲突，以 DDL 为准）。

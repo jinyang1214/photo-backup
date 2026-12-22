@@ -95,6 +95,7 @@ func (s *ResourceService) Register(ctx context.Context, deviceID, assetID string
 				ExifJSON:          nonEmptyPtr(req.ExifJSON),
 				ContentIdentifier: nonEmptyPtr(req.ContentIdentifier),
 				UpdatedAt:         now,
+				Fingerprint:       nonEmptyPtr(req.Fingerprint),
 			}
 			if err = s.assets.Insert(ctx, q, asset); err != nil {
 				return err
@@ -110,6 +111,10 @@ func (s *ResourceService) Register(ctx context.Context, deviceID, assetID string
 				return nil
 			}
 			metaChanged := req.CreationDate != "" || req.Location != "" || req.ExifJSON != "" || req.ContentIdentifier != ""
+			if req.Fingerprint != "" && (asset.Fingerprint == nil || *asset.Fingerprint != req.Fingerprint) {
+				asset.Fingerprint = nonEmptyPtr(req.Fingerprint)
+				metaChanged = true
+			}
 			if req.IsLive != nil {
 				// 显式声明优先，允许 true→false 纠偏。
 				asset.IsLive = *req.IsLive
@@ -138,6 +143,27 @@ func (s *ResourceService) Register(ctx context.Context, deviceID, assetID string
 			return err
 		}
 		if existing != nil {
+			// 内容变更（照片被编辑后重传）：同一 (asset, type) 的字节变了 → 覆盖为新内容。
+			// 或已 ready 但 blob 文件丢失（自愈）：回到 pending 重新上传同一内容。
+			contentChanged := existing.SHA256 != req.SHA256 || existing.Size != req.Size
+			blobMissing := existing.Status == models.ResourceReady && !s.blobs.Exists(existing.SHA256)
+			if contentChanged {
+				if err = s.resources.ResetForNewContent(ctx, q, existing.ID, req.Size, req.SHA256); err != nil {
+					return err
+				}
+				existing.Size = req.Size
+				existing.SHA256 = req.SHA256
+				existing.Status = models.ResourcePending
+				existing.Offset = 0
+				existing.StoragePath = nil
+			} else if blobMissing {
+				if err = s.resources.ResetForReupload(ctx, q, existing.ID); err != nil {
+					return err
+				}
+				existing.Status = models.ResourcePending
+				existing.Offset = 0
+				existing.StoragePath = nil
+			}
 			uploadURL := s.existingUploadURL(ctx, q, existing.ID)
 			// 尚未 ready 且旧会话已过期/被清理：补建新会话，让客户端可从头续传并 complete。
 			if existing.Status != models.ResourceReady && uploadURL == nil {
@@ -155,7 +181,7 @@ func (s *ResourceService) Register(ctx context.Context, deviceID, assetID string
 				url := "/api/v1/uploads/" + tusID
 				uploadURL = &url
 			}
-			result = &models.RegisterResult{Resource: existing, Dedup: true, UploadURL: uploadURL}
+			result = &models.RegisterResult{Resource: existing, Dedup: !contentChanged, UploadURL: uploadURL}
 			status = http.StatusOK
 			if err = finish(q); err != nil {
 				return err

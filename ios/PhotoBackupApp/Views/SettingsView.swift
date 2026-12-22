@@ -223,9 +223,9 @@ struct SettingsView: View {
     private func concurrencyLabel(_ n: Int) -> String {
         switch n {
         case 1: return "1 张（串行 · 最省内存）"
-        case 2: return "2 张（默认）"
+        case 2: return "2 张（省内存）"
         case 3: return "3 张"
-        default: return "4 张（最快 · 占用最高）"
+        default: return "4 张（默认 · 最快 · 占用最高）"
         }
     }
 

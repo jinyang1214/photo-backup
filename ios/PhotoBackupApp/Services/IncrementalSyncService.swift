@@ -100,6 +100,43 @@ final class IncrementalSyncService: ObservableObject {
     }
 }
 
+// MARK: - 静态快捷入口（备份流水线用，不依赖实例）
+
+extension IncrementalSyncService {
+    /// 与实例 tokenKey 同键：跨启动固化的 Photos 持久化变更令牌。
+    static let sharedTokenKey = "photos.persistentChangeToken"
+
+    /// 自上次成功备份以来是否有新增/修改；无令牌/令牌失效/解析失败返回 nil（未知，调用方按全量处理）。
+    static func pendingLocalChanges() -> Changes? {
+        guard let data = UserDefaults.standard.data(forKey: sharedTokenKey),
+              let token = try? NSKeyedUnarchiver.unarchivedObject(
+                  ofClass: PHPersistentChangeToken.self, from: data
+              ) else { return nil }
+        do {
+            let result = try PHPhotoLibrary.shared().fetchPersistentChanges(since: token)
+            var changes = Changes()
+            for change in result {
+                guard let details = try? change.changeDetails(for: .asset) else { continue }
+                changes.insertedIDs.formUnion(details.insertedLocalIdentifiers)
+                changes.updatedIDs.formUnion(details.updatedLocalIdentifiers)
+                changes.deletedIDs.formUnion(details.deletedLocalIdentifiers)
+            }
+            return changes
+        } catch {
+            return nil
+        }
+    }
+
+    /// 把当前照片库状态固化为新令牌（整轮备份成功后调用）。
+    static func commitCurrentTokenToDisk() {
+        let token = PHPhotoLibrary.shared().currentChangeToken
+        guard let data = try? NSKeyedArchiver.archivedData(
+            withRootObject: token, requiringSecureCoding: true
+        ) else { return }
+        UserDefaults.standard.set(data, forKey: sharedTokenKey)
+    }
+}
+
 /// PHPhotoLibraryChangeObserver 需要 NSObject 子类，用闭包盒桥接。
 private final class ObserverBox: NSObject, PHPhotoLibraryChangeObserver {
     private let onChange: () -> Void

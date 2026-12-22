@@ -10,16 +10,16 @@ import (
 )
 
 const assetColumns = `id, device_id, local_identifier, status, is_live,
-	creation_date, location, exif_json, content_identifier, sha256, updated_at`
+	creation_date, location, exif_json, content_identifier, sha256, updated_at, fingerprint`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanAsset(row scanner) (*models.Asset, error) {
 	var a models.Asset
 	var isLive int64
-	var creation, location, exif, cid, sha sql.NullString
+	var creation, location, exif, cid, sha, fp sql.NullString
 	if err := row.Scan(&a.ID, &a.DeviceID, &a.LocalIdentifier, &a.Status, &isLive,
-		&creation, &location, &exif, &cid, &sha, &a.UpdatedAt); err != nil {
+		&creation, &location, &exif, &cid, &sha, &a.UpdatedAt, &fp); err != nil {
 		return nil, err
 	}
 	a.IsLive = intToBool(isLive)
@@ -28,6 +28,7 @@ func scanAsset(row scanner) (*models.Asset, error) {
 	a.ExifJSON = nullableString(exif)
 	a.ContentIdentifier = nullableString(cid)
 	a.SHA256 = nullableString(sha)
+	a.Fingerprint = nullableString(fp)
 	return &a, nil
 }
 
@@ -58,11 +59,12 @@ func (r AssetRepository) GetByDeviceAndLocalID(ctx context.Context, q db.Querier
 func (r AssetRepository) Insert(ctx context.Context, q db.Querier, a *models.Asset) error {
 	_, err := q.ExecContext(ctx, `
 		INSERT INTO assets(id, device_id, local_identifier, status, creation_date,
-		                   location, exif_json, content_identifier, is_live, updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		                   location, exif_json, content_identifier, is_live, updated_at, fingerprint)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		a.ID, a.DeviceID, a.LocalIdentifier, models.AssetPending,
 		nullOrString(a.CreationDate), nullOrString(a.Location), nullOrString(a.ExifJSON),
-		nullOrString(a.ContentIdentifier), boolToInt(a.IsLive), a.UpdatedAt)
+		nullOrString(a.ContentIdentifier), boolToInt(a.IsLive), a.UpdatedAt,
+		nullOrString(a.Fingerprint))
 	return err
 }
 
@@ -75,10 +77,19 @@ func (r AssetRepository) UpdateMeta(ctx context.Context, q db.Querier, a *models
 		  location = COALESCE(?, location),
 		  exif_json = COALESCE(?, exif_json),
 		  content_identifier = COALESCE(?, content_identifier),
+		  fingerprint = COALESCE(?, fingerprint),
 		  updated_at = ?
 		WHERE id=?`,
 		boolToInt(a.IsLive), nullOrString(a.CreationDate), nullOrString(a.Location),
-		nullOrString(a.ExifJSON), nullOrString(a.ContentIdentifier), now, a.ID)
+		nullOrString(a.ExifJSON), nullOrString(a.ContentIdentifier),
+		nullOrString(a.Fingerprint), now, a.ID)
+	return err
+}
+
+// UpdateFingerprint 回填/更新资产本地指纹（供对齐与编辑检测）。不改 updated_at，
+// 避免影响客户端按 updated_at 游标做的增量列表。
+func (r AssetRepository) UpdateFingerprint(ctx context.Context, q db.Querier, id, fingerprint string) error {
+	_, err := q.ExecContext(ctx, "UPDATE assets SET fingerprint=? WHERE id=?", fingerprint, id)
 	return err
 }
 

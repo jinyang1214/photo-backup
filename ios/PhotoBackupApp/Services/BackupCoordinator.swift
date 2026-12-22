@@ -6,7 +6,7 @@ import UIKit
 /// 集中定义，避免设置页与备份循环各写一份魔法数字。
 enum BackupConcurrency {
     static let defaultsKey = "backup.concurrency"
-    static let defaultValue = 2
+    static let defaultValue = 4
     static let min = 1
     static let max = 4
 
@@ -51,6 +51,19 @@ enum BackupSession {
     static weak var main: BackupCoordinator?
 }
 
+/// 单张照片本轮的写入计划（由服务端 /backup/plan 对账得出）。
+/// hostTypes 非 nil = 本轮要写主机，集合为要传的资源类型；backupTypes 同理。
+/// 已备份的照片不会出现在计划表里（整张跳过，零导出零哈希）。
+private struct PlannedUpload {
+    var hostTypes: Set<String>?
+    var backupTypes: Set<String>?
+
+    /// 导出时需要保留的资源类型：两次写入的并集（为空=全部必需资源）。
+    var exportTypes: Set<String> {
+        (hostTypes ?? []).union(backupTypes ?? [])
+    }
+}
+
 /// 一键备份编排：前台运行、可暂停续跑（AC-14）；锁屏后靠静音音频保活继续，被系统收回时优雅暂停等续传。
 /// 只把 PhotoExporter 导出的原始字节交给 TransferService，全程不解码、不重编码。
 @MainActor
@@ -73,6 +86,8 @@ final class BackupCoordinator: ObservableObject {
     @Published private(set) var lastByteAt: Date?
     /// 因进入后台且系统收回后台时间而自动暂停（区别于用户手动暂停）；回到前台自动继续同一轮。
     @Published private(set) var autoPausedForBackground = false
+    /// 服务端对账结果提示：待上传 N 张 / 全部已备份无需上传。每轮开始时清空。
+    @Published private(set) var planNotice: String?
 
     /// 后台任务等待本轮结果时设置；前台 UI 不使用。只回调一次。
     var onRunFinished: (@MainActor (TransferRecord.Status) -> Void)?
@@ -113,6 +128,7 @@ final class BackupCoordinator: ObservableObject {
         completed = 0
         total = assets.count
         lastError = nil
+        planNotice = nil
         backupFailures = 0
         sessionBytes = 0
         speedBytesPerSecond = 0
@@ -155,12 +171,44 @@ final class BackupCoordinator: ObservableObject {
                 return
             }
 
+            // 服务端对账（备份计划）：只把真正缺东西的照片放进本轮，已备份的零导出零哈希。
+            // 对账失败/响应不完整 → planned=nil，退回旧的「全部逐张导出 + 服务端 dedup」流程，绝不漏传。
+            self.currentName = target == .backupOnly ? "备机 对账中…" : "主机 对账中…"
+            let planned = await self.makePlan(assets: assets, target: target, backupOnline: backupOnline)
+            let workAssets: [PHAsset]
+            if let planned {
+                workAssets = assets.filter { planned[$0.localIdentifier] != nil }
+                self.total = workAssets.count
+                TransferHistoryStore.shared.update(recordID, total: workAssets.count)
+                BackupLiveBridge.update(
+                    completed: 0, total: workAssets.count,
+                    detail: "对账完成，待上传 \(workAssets.count) 张", speed: "", failed: 0
+                )
+                if workAssets.isEmpty {
+                    self.planNotice = "对账完成：\(assets.count) 张都已备份，无需上传"
+                    TransferHistoryStore.shared.finish(
+                        recordID, status: .completed, completed: 0, succeeded: 0, failed: 0,
+                        bytes: 0, detail: "全部已备份，无需上传"
+                    )
+                    self.completeRun(status: .completed)
+                    return
+                }
+                self.planNotice = "对账完成：待上传 \(workAssets.count) 张（跳过 \(assets.count - workAssets.count) 张已备份）"
+                TransferHistoryStore.shared.update(
+                    recordID,
+                    detail: "对账完成：待上传 \(workAssets.count) 张，跳过 \(assets.count - workAssets.count) 张已备份"
+                )
+            } else {
+                workAssets = assets
+                self.planNotice = nil
+            }
+
             let dir = self.tempDirectory()
             // 并发张数：1 张 = 单 worker，行为与旧串行一致；其余按设置并行取任务。
             // 所有 worker 都在 MainActor 上执行（本 Task 继承 MainActor），await 期间让出主线程，
             // 于是网络/磁盘等待可以重叠，而 completed/计数/速度等状态更新天然串行、无需加锁。
-            let workers = max(1, min(BackupConcurrency.current(), assets.count))
-            let cursor = TaskCursor(total: assets.count)
+            let workers = max(1, min(BackupConcurrency.current(), workAssets.count))
+            let cursor = TaskCursor(total: workAssets.count)
             let backupOnlineBox = SendableBox(backupOnline)
 
             await withTaskGroup(of: Void.self) { group in
@@ -174,11 +222,13 @@ final class BackupCoordinator: ObservableObject {
                                 try? await Task.sleep(nanoseconds: 200_000_000)
                             }
                             if Task.isCancelled { break }
+                            let asset = workAssets[index]
                             let didFail: Bool
                             do {
                                 didFail = try await self.processOne(
-                                    assets[index], target: target,
-                                    backupOnline: backupOnlineBox, dir: dir
+                                    asset, target: target,
+                                    backupOnline: backupOnlineBox, dir: dir,
+                                    plan: planned?[asset.localIdentifier]
                                 )
                             } catch {
                                 // 取消或异常中断该 worker；其余 worker 继续，外层按 Task.isCancelled 判定取消。
@@ -240,18 +290,98 @@ final class BackupCoordinator: ObservableObject {
         )
     }
 
+    /// 向服务端要「备份计划」：逐张判断是否需要上传、缺哪些必需资源类型。
+    /// - Returns: localIdentifier → PlannedUpload（只含本轮确实要写的照片）；
+    ///   返回 nil 表示对账不可用（网络失败 / 响应不完整 / 凭证缺失）→ 调用方回退全量逐张导出流程。
+    private func makePlan(
+        assets: [PHAsset],
+        target: UploadTarget,
+        backupOnline: Bool
+    ) async -> [String: PlannedUpload]? {
+        guard !assets.isEmpty else { return [:] }
+        let items: [BackupPlanItem] = assets.map { asset in
+            BackupPlanItem(
+                assetId: TransferService.deterministicAssetID(for: asset.localIdentifier),
+                fp: PhotoFingerprint.make(for: asset),
+                live: PhotoFingerprint.isLive(asset),
+                types: PhotoFingerprint.requiredTypes(for: asset)
+            )
+        }
+
+        // 主机 / 备机分别对账：双写时同一张照片在两边可能一边已备份、一边缺。
+        var hostNeed: [String: [String]]?
+        var backupNeed: [String: [String]]?
+        if target != .backupOnly {
+            do {
+                hostNeed = try await BackupPlanService.plan(
+                    baseURL: auth.baseURL, token: nil, items: items
+                )
+            } catch {
+                return nil
+            }
+        }
+        if target == .backupOnly || (target == .both && backupOnline) {
+            guard let backupToken = auth.backupToken else { return nil }
+            do {
+                backupNeed = try await BackupPlanService.plan(
+                    baseURL: auth.backupBaseURL, token: backupToken, items: items
+                )
+            } catch {
+                return nil
+            }
+        }
+
+        var result: [String: PlannedUpload] = [:]
+        for asset in assets {
+            let id = TransferService.deterministicAssetID(for: asset.localIdentifier)
+            let allTypes = Set(PhotoFingerprint.requiredTypes(for: asset))
+            var hostTypes: Set<String>?
+            var backupTypes: Set<String>?
+            switch target {
+            case .hostOnly:
+                if let missing = hostNeed?[id] {
+                    hostTypes = missing.isEmpty ? allTypes : Set(missing)
+                }
+            case .backupOnly:
+                if let missing = backupNeed?[id] {
+                    backupTypes = missing.isEmpty ? allTypes : Set(missing)
+                }
+            case .both:
+                if let missing = hostNeed?[id] {
+                    hostTypes = missing.isEmpty ? allTypes : Set(missing)
+                }
+                if backupOnline, let missing = backupNeed?[id] {
+                    backupTypes = missing.isEmpty ? allTypes : Set(missing)
+                }
+            }
+            if hostTypes != nil || backupTypes != nil {
+                result[asset.localIdentifier] = PlannedUpload(hostTypes: hostTypes, backupTypes: backupTypes)
+            }
+        }
+        return result
+    }
+
     /// 处理单张照片（导出 → 上传 → 双写）。返回是否失败；取消时抛 CancellationError。
     /// 在 MainActor 上执行，被并发 worker 调用；共享状态更新都在 worker 侧串行完成。
+    /// plan 非 nil 时按服务端差集只导出/只上传缺失资源；nil（对账不可用）时与旧流程一致传全部必需资源。
     private func processOne(
         _ asset: PHAsset,
         target: UploadTarget,
         backupOnline: SendableBox<Bool>,
-        dir: URL
+        dir: URL,
+        plan: PlannedUpload?
     ) async throws -> Bool {
-        self.currentName = target == .backupOnly ? "备机 准备原图…" : "主机 准备原图…"
+        let backupFirst = target == .backupOnly || (target == .both && plan?.hostTypes == nil)
+        self.currentName = backupFirst ? "备机 准备原图…" : "主机 准备原图…"
         var didFail = false
         do {
-            let exported = try await PhotoExporter.export(asset: asset, into: dir)
+            // 资源级差集：只导出本轮真正缺的资源类型；并集为空时退回导出全部必需资源。
+            let exportTypes: Set<String>? = {
+                guard let plan else { return nil }
+                let union = plan.exportTypes
+                return union.isEmpty ? nil : union
+            }()
+            let exported = try await PhotoExporter.export(asset: asset, into: dir, types: exportTypes)
             // 每张导出完成后立即删除本机临时原片（无论成功/失败/取消），避免临时缓存越积越大。
             defer {
                 for exportedResource in exported.resources {
@@ -259,8 +389,10 @@ final class BackupCoordinator: ObservableObject {
                 }
             }
             let assetId = TransferService.deterministicAssetID(for: asset.localIdentifier)
+            let fingerprint = PhotoFingerprint.make(for: asset)
 
-            if target == .backupOnly {
+            switch target {
+            case .backupOnly:
                 // 只写备机（家中电脑）：备机是唯一存储，不写公司主机。
                 guard let backupToken = self.auth.backupToken else {
                     throw TransferService.TransferError.backupNotConfigured
@@ -269,7 +401,9 @@ final class BackupCoordinator: ObservableObject {
                     baseURL: self.auth.backupBaseURL,
                     assetId: assetId,
                     exported: exported,
-                    token: backupToken
+                    token: backupToken,
+                    onlyTypes: plan?.backupTypes,
+                    fingerprint: fingerprint
                 ) { [weak self] progress in
                     Task { @MainActor in
                         self?.noteTransferred(progress.deltaBytes)
@@ -279,12 +413,14 @@ final class BackupCoordinator: ObservableObject {
                     flag?.isPaused ?? false
                 }
                 self.trackPartial(assetId: assetId, status: updated.status)
-            } else {
-                // 主机写入（仅主机 / 双写）。
+
+            case .hostOnly:
                 let updated = try await self.transfer.upload(
                     baseURL: self.auth.baseURL,
                     assetId: assetId,
-                    exported: exported
+                    exported: exported,
+                    onlyTypes: plan?.hostTypes,
+                    fingerprint: fingerprint
                 ) { [weak self] progress in
                     Task { @MainActor in
                         self?.noteTransferred(progress.deltaBytes)
@@ -295,14 +431,39 @@ final class BackupCoordinator: ObservableObject {
                 }
                 self.trackPartial(assetId: assetId, status: updated.status)
 
-                // 双活模式：同一份导出字节再写入备机（独立 token/地址，局域网直连）。
-                if target == .both, backupOnline.value, let backupToken = self.auth.backupToken {
+            case .both:
+                // 双写：按对账结果决定这一张写主机/备用/两边都写（计划缺省时两边都写）。
+                let needHost = plan?.hostTypes != nil || plan == nil
+                let needBackup = (plan?.backupTypes != nil || plan == nil) && backupOnline.value
+                var hostSucceeded = false
+                if needHost {
+                    let updated = try await self.transfer.upload(
+                        baseURL: self.auth.baseURL,
+                        assetId: assetId,
+                        exported: exported,
+                        onlyTypes: plan?.hostTypes,
+                        fingerprint: fingerprint
+                    ) { [weak self] progress in
+                        Task { @MainActor in
+                            self?.noteTransferred(progress.deltaBytes)
+                            self?.currentName = "主机 资源 \(progress.resourceIndex)/\(progress.resourceCount) · \(Int(progress.fraction * 100))%"
+                        }
+                    } shouldPause: { [weak flag = self.pauseFlag] in
+                        flag?.isPaused ?? false
+                    }
+                    self.trackPartial(assetId: assetId, status: updated.status)
+                    hostSucceeded = true
+                }
+                // 双活：同一份导出字节再写入备机（独立 token/地址，局域网直连）。
+                if needBackup, let backupToken = self.auth.backupToken {
                     do {
                         _ = try await self.transfer.upload(
                             baseURL: self.auth.backupBaseURL,
                             assetId: assetId,
                             exported: exported,
-                            token: backupToken
+                            token: backupToken,
+                            onlyTypes: plan?.backupTypes,
+                            fingerprint: fingerprint
                         ) { [weak self] progress in
                             Task { @MainActor in
                                 self?.noteTransferred(progress.deltaBytes)
@@ -314,10 +475,15 @@ final class BackupCoordinator: ObservableObject {
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
-                        // 主机已成功，备机失败不丢数据：计数并提示，再点备份即可补写（服务端 dedup 会跳过已就绪资源）。
-                        self.backupFailures += 1
-                        self.lastError = "主机已备份，备机同步失败：\(error.localizedDescription)"
-                        backupOnline.value = false
+                        if hostSucceeded {
+                            // 主机已成功，备机失败不丢数据：计数并提示，再点备份即可补写（服务端 dedup 会跳过已就绪资源）。
+                            self.backupFailures += 1
+                            self.lastError = "主机已备份，备机同步失败：\(error.localizedDescription)"
+                            backupOnline.value = false
+                        } else {
+                            // 本轮主机无需写，备机是唯一目标 → 记为失败，下轮对账会自动重试。
+                            throw error
+                        }
                     }
                 }
             }
@@ -456,6 +622,10 @@ final class BackupCoordinator: ObservableObject {
         }
         // end 自带最终内容，不再额外 update，避免两条异步更新乱序。
         BackupLiveBridge.end(phase: phase)
+        // 整轮成功：把当前照片库变更令牌落盘，下次自动备份可据此判断「有无新增/修改」。
+        if status == .completed {
+            IncrementalSyncService.commitCurrentTokenToDisk()
+        }
         let callback = onRunFinished
         onRunFinished = nil
         callback?(status)

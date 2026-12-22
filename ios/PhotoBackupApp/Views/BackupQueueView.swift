@@ -109,6 +109,17 @@ struct BackupQueueView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            if let notice = backup.planNotice {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DSColor.accent)
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(DSColor.fg2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             if let err = backup.lastError {
                 Text(err)
                     .font(.caption)
@@ -127,6 +138,8 @@ struct BackupQueueView: View {
 
     private var runningTitle: String? {
         guard backup.isRunning else { return nil }
+        // 对账阶段（服务端 /backup/plan 往返中）直接显示当前阶段文案。
+        if backup.currentName.hasSuffix("对账中…") { return backup.currentName }
         let prefix = backup.currentName.hasPrefix("备机") ? "正在写备机" : "正在写主机"
         return "\(prefix) · \(backup.completed)/\(max(backup.total, 1))"
     }

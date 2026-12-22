@@ -67,12 +67,17 @@ final class TransferService {
 
     /// 上传一个资产的必需资源（原样字节，来自 PhotoExporter）。
     /// - Parameter token: 显式凭证（备用云端 token）；nil 用主云端 Keychain token。
+    /// - Parameter onlyTypes: 资源级差集：只上传这些类型（plan 给出的 missingTypes）；
+    ///   nil/空 = 导出结果里的全部资源。
+    /// - Parameter fingerprint: 本地指纹，随登记写入服务端供后续对账检测内容变化。
     /// - Returns: 上传完成后服务端返回的最新资产汇总态。
     func upload(
         baseURL: String,
         assetId: String,
         exported: PhotoExporter.ExportResult,
         token: String? = nil,
+        onlyTypes: Set<String>? = nil,
+        fingerprint: String = "",
         onProgress: @escaping (UploadProgress) -> Void,
         shouldPause: @escaping () -> Bool
     ) async throws -> Asset {
@@ -82,9 +87,15 @@ final class TransferService {
         let creationDate = Self.isoString(exported.creationDate)
         let location = Self.locationJSON(exported.location)
 
-        let total = exported.resources.count
+        // 计划说只缺某几类资源时，只处理这几类；类型为空/不匹配时退回导出结果全集。
+        let resources: [PhotoExporter.ExportedResource] = {
+            guard let onlyTypes, !onlyTypes.isEmpty else { return exported.resources }
+            let filtered = exported.resources.filter { onlyTypes.contains($0.type.rawValue) }
+            return filtered.isEmpty ? exported.resources : filtered
+        }()
+        let total = resources.count
         let activeChunkSize = chunkSize(for: baseURL)
-        for (index, resource) in exported.resources.enumerated() {
+        for (index, resource) in resources.enumerated() {
             // 暂停时等待继续（不要抛 CancellationError，否则会中断整轮备份）。
             try await waitWhilePaused(shouldPause)
 
@@ -99,7 +110,8 @@ final class TransferService {
                 creationDate: creationDate,
                 location: location,
                 exifJson: metadata.exifJson,
-                contentIdentifier: metadata.contentIdentifier
+                contentIdentifier: metadata.contentIdentifier,
+                fingerprint: fingerprint.isEmpty ? nil : fingerprint
             )
             let result: RegisterResult = try await network.request(
                 baseURL: baseURL,
@@ -121,8 +133,8 @@ final class TransferService {
             guard let uploadPath = result.uploadUrl else { throw TransferError.missingUploadURL }
             let uploadURL = URL(string: uploadPath, relativeTo: URL(string: baseURL))?.absoluteURL
                 ?? URL(string: baseURL + uploadPath)!
-            let haz = try PhotoExporter.hashFile(resource.fileURL)
-            guard haz.sha == resource.sha256 else { throw TransferError.checksumUnavailable }
+            // 导出时已流式计算过 SHA-256（resource.sha256），这里直接复用，不再整文件重读一遍。
+            guard !resource.sha256.isEmpty else { throw TransferError.checksumUnavailable }
 
             try await uploadChunks(
                 uploadURL: uploadURL,
@@ -287,5 +299,70 @@ final class TransferService {
         bytes[8] = (bytes[8] & 0x3F) | 0x80 // variant RFC4122
         let hex = bytes.map { String(format: "%02x", $0) }.joined()
         return "\(hex.prefix(8))-\(hex.dropFirst(8).prefix(4))-\(hex.dropFirst(12).prefix(4))-\(hex.dropFirst(16).prefix(4))-\(hex.dropFirst(20))"
+    }
+}
+
+// MARK: - 备份计划（服务端权威对账）
+
+/// POST /api/v1/backup/plan 的单条本地元数据（只发指纹/类型，不导出原图）。
+struct BackupPlanItem: Encodable {
+    let assetId: String
+    /// 本地指纹（修改时间/尺寸/时长/资源类型摘要）。字段名用服务端短名 `fp` 省流量。
+    let fp: String
+    let live: Bool
+    let types: [String]
+}
+
+struct BackupPlanRequest: Encodable { let items: [BackupPlanItem] }
+struct BackupPlanUpload: Decodable {
+    let assetId: String
+    let missingTypes: [String]
+}
+struct BackupPlanResponse: Decodable {
+    let checked: Int
+    let skipped: Int
+    let uploads: [BackupPlanUpload]
+}
+
+/// 备份计划客户端：分批向服务端问「哪些要传、缺哪些资源类型」。
+/// 服务端以自身资产/资源/blob 为准：已就绪的整张跳过（客户端零导出零哈希）；
+/// 指纹变化的判为重传；对账不合约定/失败时抛错，让上层回退全量流程。
+enum BackupPlanService {
+    /// 单批最多 400 条：每条约百字节，单请求 ≤ 50KB，慢链路也不至于超时。
+    static let batchSize = 400
+
+    enum PlanError: Error { case incompleteResponse }
+
+    /// 返回 assetId → 缺失必需资源类型（空数组=全部类型都要）。未出现在结果中的资产 = 已完整备份。
+    static func plan(
+        baseURL: String,
+        token: String?,
+        items: [BackupPlanItem],
+        network: NetworkService = .shared
+    ) async throws -> [String: [String]] {
+        guard !items.isEmpty else { return [:] }
+        var need: [String: [String]] = [:]
+        var index = 0
+        while index < items.count {
+            let end = min(index + batchSize, items.count)
+            let batch = Array(items[index..<end])
+            let resp: BackupPlanResponse = try await network.request(
+                baseURL: baseURL,
+                path: "/backup/plan",
+                method: "POST",
+                body: BackupPlanRequest(items: batch),
+                token: token
+            )
+            // 响应完整性：checked==批次条数 且 skipped+uploads==checked，否则视为不可信 → 回退全量。
+            guard resp.checked == batch.count,
+                  resp.skipped + resp.uploads.count == resp.checked else {
+                throw PlanError.incompleteResponse
+            }
+            for upload in resp.uploads {
+                need[upload.assetId] = upload.missingTypes
+            }
+            index = end
+        }
+        return need
     }
 }

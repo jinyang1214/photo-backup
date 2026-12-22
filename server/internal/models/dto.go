@@ -33,6 +33,8 @@ type RegisterRequest struct {
 	Location          string `json:"location,omitempty"`
 	ExifJSON          string `json:"exifJson,omitempty"`
 	ContentIdentifier string `json:"contentIdentifier,omitempty"`
+	// Fingerprint 客户端本地照片指纹（modificationDate+尺寸+资源类型），落库供 /backup/plan 识别编辑；可选。
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // RegisterResult 对应 openapi RegisterResult。
@@ -101,4 +103,33 @@ type StatsData struct {
 // ResourceListData 是 GET /assets/{assetId}/resources 的 data 部分。
 type ResourceListData struct {
 	Resources []Resource `json:"resources"`
+}
+
+// BackupPlanItem 是客户端上报的单张本地照片元数据（不导出原图、不算 SHA 即可生成）。
+type BackupPlanItem struct {
+	AssetID string `json:"assetId" binding:"required"`
+	// Fingerprint 本地指纹（修改时间/尺寸/时长/资源类型）；为空则不做指纹比对。
+	Fingerprint string   `json:"fp,omitempty"`
+	IsLive      bool     `json:"live,omitempty"`
+	Types       []string `json:"types,omitempty"`
+}
+
+// BackupPlanRequest 是 POST /api/v1/backup/plan 的请求体。
+type BackupPlanRequest struct {
+	Items []BackupPlanItem `json:"items"`
+}
+
+// BackupPlanUpload 是服务端判定「还需要上传」的资产及缺失资源类型。
+// MissingTypes 为必需资源类型（photo/pairedVideo/video），客户端只导出这些类型。
+type BackupPlanUpload struct {
+	AssetID      string   `json:"assetId"`
+	MissingTypes []string `json:"missingTypes"`
+}
+
+// BackupPlanResponse 是 POST /api/v1/backup/plan 的 data 部分。
+// 恒有 Checked == Skipped + len(Uploads)；客户端据此校验响应完整性（不完整则回退全量）。
+type BackupPlanResponse struct {
+	Checked int                `json:"checked"`
+	Skipped int                `json:"skipped"`
+	Uploads []BackupPlanUpload `json:"uploads"`
 }

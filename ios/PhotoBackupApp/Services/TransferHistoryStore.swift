@@ -63,17 +63,20 @@ final class TransferHistoryStore: ObservableObject {
     }
 
     /// 更新进行中记录的进度（每处理完一张/一项调用一次，不频繁写盘）。
+    /// total 用于对账后把「全部照片数」改成「实际待上传数」。
     func update(
         _ id: UUID,
         completed: Int? = nil,
         succeeded: Int? = nil,
         failed: Int? = nil,
         bytes: Int64? = nil,
+        total: Int? = nil,
         detail: String? = nil
     ) {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
         var list = records
         var record = list[index]
+        if let total { record.total = total }
         if let completed { record.completed = completed }
         if let succeeded { record.succeeded = succeeded }
         if let failed { record.failed = failed }

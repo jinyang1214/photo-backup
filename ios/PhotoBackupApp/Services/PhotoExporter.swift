@@ -50,7 +50,9 @@ enum PhotoExporter {
 
     /// 把一个 PHAsset 的全部必需资源按原始字节流式导出到沙盒临时目录。
     /// 一个字节不改：配对标识（MakerNote 17 / QuickTime content.identifier）随字节原样保留。
-    static func export(asset: PHAsset, into directory: URL) async throws -> ExportResult {
+    /// - Parameter types: 资源级差集（plan 的 missingTypes，如只缺 pairedVideo）：只导出这些类型；
+    ///   nil/空/不匹配时导出全部必需资源（绝不因差集漏掉应传资源）。
+    static func export(asset: PHAsset, into directory: URL, types: Set<String>? = nil) async throws -> ExportResult {
         let resources = PHAssetResource.assetResources(for: asset)
         let isLive = asset.mediaSubtypes.contains(.photoLive)
 
@@ -75,6 +77,14 @@ enum PhotoExporter {
 
         guard !required.isEmpty else {
             throw ExportError.unsupportedType(asset.localIdentifier)
+        }
+
+        // 资源级差集：只导出服务端缺的资源类型（plan 的 missingTypes）；过滤后为空则退回全部必需资源。
+        if let types, !types.isEmpty {
+            let filtered = required.filter { types.contains(map($0.type).rawValue) }
+            if !filtered.isEmpty {
+                required = filtered
+            }
         }
 
         var exported: [ExportedResource] = []

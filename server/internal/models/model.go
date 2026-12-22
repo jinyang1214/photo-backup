@@ -59,6 +59,8 @@ type Asset struct {
 	ContentIdentifier *string `json:"contentIdentifier"`
 	SHA256            *string `json:"sha256"`
 	UpdatedAt         string  `json:"updatedAt"`
+	// Fingerprint 客户端本地照片指纹（modificationDate+尺寸+资源类型），用于对账识别内容变化；旧资产可为空。
+	Fingerprint *string `json:"fingerprint,omitempty"`
 }
 
 // Resource 对应 resources 表，JSON 字段与 openapi Resource 一致。

@@ -175,10 +175,12 @@ struct RegisterRequest: Encodable {
     var location: String? = nil
     var exifJson: String? = nil
     var contentIdentifier: String? = nil
+    /// 本地照片指纹（修改时间+尺寸+资源类型），供服务端对账识别内容变化；可选。
+    var fingerprint: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case type, size, sha256, localIdentifier, isLive
-        case creationDate, location, exifJson, contentIdentifier
+        case creationDate, location, exifJson, contentIdentifier, fingerprint
     }
 
     func encode(to encoder: Encoder) throws {
@@ -192,6 +194,7 @@ struct RegisterRequest: Encodable {
         try c.encodeIfPresent(location, forKey: .location)
         try c.encodeIfPresent(exifJson, forKey: .exifJson)
         try c.encodeIfPresent(contentIdentifier, forKey: .contentIdentifier)
+        try c.encodeIfPresent(fingerprint, forKey: .fingerprint)
     }
 }
 

@@ -193,6 +193,13 @@ private final class BackgroundBackupRunner {
     func start(completion: @escaping (BackgroundRunOutcome) -> Void) {
         onOutcome = completion
         Task { @MainActor in
+            // 快速跳过：上次成功备份后照片库没有新增/修改（变更令牌有效且变更集为空）→ 无需连网。
+            // 令牌缺失/过期/解析失败返回 nil，继续走下面的全量对账流程。
+            if let changes = IncrementalSyncService.pendingLocalChanges(),
+               changes.insertedIDs.isEmpty, changes.updatedIDs.isEmpty {
+                emit(.finished(.completed))
+                return
+            }
             await auth.resolveEndpoint(force: true)
             guard !aborted, !Task.isCancelled else { return }
             let all = photos.fetchAllAssets()

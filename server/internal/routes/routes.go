@@ -21,6 +21,7 @@ type Services struct {
 	Upload   *services.UploadService
 	Manifest  *services.ManifestService
 	Thumbnail *services.ThumbnailService
+	Plan      *services.PlanService
 }
 
 // Deps 路由装配所需依赖。
@@ -57,6 +58,7 @@ func Register(engine *gin.Engine, deps Deps) {
 		authed.GET("/resources/:resourceId/content", handlers.Content(deps.Services.Content))
 		authed.GET("/manifest", handlers.Manifest(deps.Services.Manifest, deps.PageSize))
 		authed.GET("/stats", handlers.Stats(deps.Services.Manifest))
+		authed.POST("/backup/plan", handlers.BackupPlan(deps.Services.Plan))
 
 		authed.POST("/uploads", handlers.TusCreate(deps.Services.Upload))
 		authed.HEAD("/uploads/:uploadId", handlers.TusHead(deps.Services.Upload))

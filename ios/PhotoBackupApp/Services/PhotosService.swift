@@ -110,6 +110,33 @@ struct AssetMetadata {
     let burstIdentifier: String?
 }
 
+// MARK: - 本地指纹（备份对账用）
+
+/// 本地照片指纹与必需资源类型：纯元数据计算，不导出原图、不读字节。
+/// 上传前用于向服务端 /backup/plan 对账：内容未变的照片服务端直接说 skip，客户端零导出零哈希。
+enum PhotoFingerprint {
+    /// 一张 PHAsset 备份时必须导出的资源类型（与服务端 ResourceType 字符串一致）。
+    static func requiredTypes(for asset: PHAsset) -> [String] {
+        if asset.mediaSubtypes.contains(.photoLive) {
+            return ["photo", "pairedVideo"]
+        }
+        if asset.mediaType == .video { return ["video"] }
+        return ["photo"]
+    }
+
+    static func isLive(_ asset: PHAsset) -> Bool {
+        asset.mediaSubtypes.contains(.photoLive)
+    }
+
+    /// 纯元数据指纹：修改时间（编辑/替换会变）+ 尺寸 + 时长 + 媒体子类型 + 必需资源类型。
+    static func make(for asset: PHAsset) -> String {
+        let modifiedMs = Int64(((asset.modificationDate ?? .distantPast).timeIntervalSince1970 * 1000).rounded())
+        let durationMs = Int64((asset.duration * 1000).rounded())
+        let types = requiredTypes(for: asset).joined(separator: ",")
+        return "\(modifiedMs)|\(asset.pixelWidth)x\(asset.pixelHeight)|\(durationMs)|\(asset.mediaSubtypes.rawValue)|\(types)"
+    }
+}
+
 // MARK: - 系统相册（本机「按相册」）
 
 /// 系统相册的轻量视图模型：相册名 + 资产数 + 封面 localIdentifier（最多 4 张）。
