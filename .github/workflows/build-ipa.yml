@@ -14,6 +14,10 @@ on:
         description: "是否同时执行 Xcode 单元测试"
         required: false
         default: "true"
+      runner:
+        description: "覆盖 macOS runner 标签（默认 macos-15；公共 runner 排队过久时可手动触发用 macos-14）"
+        required: false
+        default: "macos-15"
   push:
     branches: [main]
     paths:
@@ -25,7 +29,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ${{ github.event.inputs.runner || 'macos-15' }}
     timeout-minutes: 30
 
     steps:
