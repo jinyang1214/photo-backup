@@ -14,6 +14,7 @@ type Config struct {
 	DBPath       string
 	BlobRoot     string
 	StagingRoot  string
+	ThumbRoot    string
 	PairCode     string
 	PairCodeTTL  time.Duration
 	TusMaxSize   int64
@@ -30,6 +31,7 @@ func Load() (*Config, error) {
 		DBPath:       env("DB_PATH", "./data/backup.db"),
 		BlobRoot:     env("BLOB_ROOT", "./data/blobs"),
 		StagingRoot:  env("STAGING_ROOT", "./data/staging"),
+		ThumbRoot:    env("THUMB_ROOT", "./data/thumbs"),
 		PairCode:     os.Getenv("PAIR_CODE"),
 		PairCodeTTL:  5 * time.Minute,
 		TusMaxSize:   1 << 40,  // 1 TiB

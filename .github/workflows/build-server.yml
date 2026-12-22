@@ -1,0 +1,38 @@
+# 云编译 Windows 服务端二进制：缩略图接口等 server 改动由此产出 server.exe。
+name: Build Windows BaBe server
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "server/**"
+      - ".github/workflows/build-server.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache-dependency-path: server/go.sum
+
+      - name: Build server.exe
+        working-directory: server
+        run: go build -o server.exe ./cmd/server
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BaBe-server-windows
+          path: server/server.exe
+          retention-days: 30
+          if-no-files-found: error

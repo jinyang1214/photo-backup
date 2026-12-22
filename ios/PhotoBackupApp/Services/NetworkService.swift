@@ -88,6 +88,30 @@ final class NetworkService {
         return try decodeEnvelope(result.data, response: nil)
     }
 
+    /// 取原始字节（服务端预生成缩略图等）：不走 Envelope，返回 HTTP 状态码供调用方处理 404 回退。
+    func requestRaw(
+        baseURL: String,
+        path: String,
+        token explicitToken: String? = nil
+    ) async throws -> (data: Data, status: Int) {
+        let token = explicitToken ?? KeychainStore.load()
+        guard let token else { throw APIError.unauthorized }
+        guard let components = URLComponents(string: baseURL + "/api/v1" + path),
+              let url = components.url else {
+            throw APIError.badRequest("URL 构造失败")
+        }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { throw APIError.transport("响应不是 HTTP") }
+            return (data, http.statusCode)
+        } catch {
+            throw APIError.transport(error.localizedDescription)
+        }
+    }
+
     // MARK: - 配对端点（无鉴权）
 
     func requestWithoutAuth<T: Decodable>(

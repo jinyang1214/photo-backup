@@ -94,6 +94,21 @@ actor CloudThumbnailLoader {
     ) async -> UIImage? {
         do {
             let network = NetworkService.shared
+            // 优先取服务端预生成的 640px 小图（几十 KB）：本机原片已删时不再下载整张原图。
+            // 404 / 旧服务端 / 网络失败都静默回退到下面的原图下载路径。
+            do {
+                let (small, status) = try await network.requestRaw(
+                    baseURL: baseURL,
+                    path: "/assets/\(assetID)/thumbnail",
+                    token: token
+                )
+                if status == 200, let image = UIImage(data: small) {
+                    try? small.write(to: cacheURL, options: .atomic)
+                    return image
+                }
+            } catch {
+                // 兼容尚未部署缩略图接口的服务端。
+            }
             let list: ResourceListData = try await network.request(
                 baseURL: baseURL, path: "/assets/\(assetID)/resources", token: token
             )

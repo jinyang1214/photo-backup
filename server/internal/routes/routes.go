@@ -19,7 +19,8 @@ type Services struct {
 	Complete *services.CompleteService
 	Content  *services.ContentService
 	Upload   *services.UploadService
-	Manifest *services.ManifestService
+	Manifest  *services.ManifestService
+	Thumbnail *services.ThumbnailService
 }
 
 // Deps 路由装配所需依赖。
@@ -49,6 +50,7 @@ func Register(engine *gin.Engine, deps Deps) {
 		authed.GET("/assets", handlers.ListAssets(deps.Services.Asset, deps.PageSize))
 		authed.GET("/assets/:assetId", handlers.GetAsset(deps.Services.Asset))
 		authed.GET("/assets/:assetId/resources", handlers.ListResources(deps.Services.Asset))
+		authed.GET("/assets/:assetId/thumbnail", handlers.Thumbnail(deps.Services.Thumbnail))
 		authed.POST("/assets/:assetId/resources", handlers.RegisterResource(deps.Services.Resource))
 		authed.DELETE("/assets/:assetId", handlers.DeleteAsset(deps.Services.Asset))
 		authed.PATCH("/resources/:resourceId/complete", handlers.Complete(deps.Services.Complete))

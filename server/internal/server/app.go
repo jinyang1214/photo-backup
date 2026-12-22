@@ -38,6 +38,7 @@ func NewEngine(cfg *config.Config, database *db.DB, blobs *storage.BlobStore,
 		Content:  services.NewContentService(database, blobs),
 		Upload:   services.NewUploadService(database, blobs, cfg.TusMaxSize, cfg.MaxChunkSize),
 		Manifest: services.NewManifestService(database),
+		Thumbnail: services.NewThumbnailService(database, cfg.ThumbRoot),
 	}
 
 	routes.Register(engine, routes.Deps{

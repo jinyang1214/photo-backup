@@ -166,6 +166,23 @@ final class DetailViewModel: ObservableObject {
     /// 静态照片解码为预览图；视频交给 AVPlayer；实况用照片 + 配对视频合成 PHLivePhoto。
     /// 不修改任何备份数据；缓存目录在离开看图页或缓存淘汰时删除。
     private func loadCloudPreview(asset detail: Asset, resources list: [Resource]) async {
+        // 服务端预生成小图先上屏（几十 KB）：本机原片已删时不必等整张原图下载完才显示。
+        // 原图随后仍按原逻辑下载并校验，完成后 previewImage 会被原尺寸图替换；旧服务端无此接口时自动回退。
+        if previewImage == nil {
+            do {
+                let (small, status) = try await network.requestRaw(
+                    baseURL: baseURL,
+                    path: "/assets/\(detail.id)/thumbnail",
+                    token: token
+                )
+                if status == 200, let image = UIImage(data: small) {
+                    previewImage = image
+                }
+            } catch {
+                // 兼容未部署缩略图接口的服务端。
+            }
+        }
+
         let needed = list.filter { $0.isRequired && $0.status == .ready }
         guard !needed.isEmpty else {
             errorMessage = "云端备份还不完整，无法预览"
