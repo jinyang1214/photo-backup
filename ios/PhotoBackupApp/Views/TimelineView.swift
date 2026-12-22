@@ -23,6 +23,8 @@ struct TimelineView: View {
     @State private var showCleanup = false
     /// 本机系统相册列表（按相册视图用）：只读元数据，进入时/下拉刷新时加载。
     @State private var systemAlbums: [SystemAlbum] = []
+    /// 云空间上传者筛选（家庭共享库）：默认看全部（两人合并）；可只看「我」或某台对方设备。
+    @State private var cloudOwner: CloudOwnerFilter = .all
 
     /// 月份卡片边长：由容器实测宽度计算（GeometryReader 传入），不用 UIScreen.main.bounds。
     private static func cardSide(for width: CGFloat) -> CGFloat {
@@ -114,11 +116,96 @@ struct TimelineView: View {
                     .frame(maxWidth: .infinity)
                 layoutToggle
             }
+            if space == .cloud && !cloudOwnerOptions.isEmpty {
+                ownerFilterBar
+            }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 8)
         .background(DSColor.background)
+    }
+
+    // MARK: - 家庭共享库：上传者筛选（全部 / 我 / 对方设备名）
+
+    /// 云空间出现两台及以上设备上传的照片时，显示上传者筛选胶囊。
+    private var cloudOwnerOptions: [CloudOwnerOption] {
+        let myID = app.auth.deviceId ?? ""
+        var myName = ""
+        var others: [(id: String, name: String)] = []
+        var seen = Set<String>()
+        for a in app.assets where a.status == .ready {
+            let name = (a.ownerName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if a.deviceId == myID {
+                if myName.isEmpty { myName = name }
+                continue
+            }
+            if seen.insert(a.deviceId).inserted {
+                others.append((a.deviceId, name))
+            }
+        }
+        guard !others.isEmpty else { return [] }
+        var opts: [CloudOwnerOption] = [
+            CloudOwnerOption(id: "all", label: "全部", filter: .all)
+        ]
+        if !myID.isEmpty {
+            opts.append(CloudOwnerOption(id: "mine", label: "我", filter: .mine))
+        }
+        for o in others {
+            // iOS 16+ 未授权时 UIDevice.current.name 都是 "iPhone"，两台同名时对方显示为「对方」。
+            var label = o.name.isEmpty ? "对方" : o.name
+            if label == myName { label = "对方" }
+            opts.append(CloudOwnerOption(id: "other-\(o.id)", label: label, filter: .device(o.id)))
+        }
+        return opts
+    }
+
+    /// 当前筛选对应的设备 id：nil=全部，否则按 device_id 过滤（本机用 auth.deviceId）。
+    private var cloudOwnerDeviceID: String? {
+        switch cloudOwner {
+        case .all: return nil
+        case .mine: return app.auth.deviceId
+        case .device(let id): return id
+        }
+    }
+
+    private var cloudAssetsForDisplay: [Asset] {
+        switch cloudOwner {
+        case .all: return app.assets
+        case .mine: return app.assets.filter { $0.deviceId == app.auth.deviceId }
+        case .device(let id): return app.assets.filter { $0.deviceId == id }
+        }
+    }
+
+    private var ownerFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(cloudOwnerOptions) { opt in
+                    let selected = cloudOwner == opt.filter
+                    Button {
+                        cloudOwner = opt.filter
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    } label: {
+                        Text(opt.label)
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? DSColor.accent : DSColor.fg2)
+                            .lineLimit(1)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 30)
+                            .background(Capsule().fill(selected ? DSColor.surface : Color.clear))
+                            .overlay {
+                                Capsule().strokeBorder(
+                                    selected ? DSColor.accent.opacity(0.45) : DSColor.borderSoft,
+                                    lineWidth: 0.5
+                                )
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("只看\(opt.label)上传的照片")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
     }
 
     /// 本机 / 云空间切换：固定顶部、整块可点（原生 Button + 足够大的命中区域 + 优先级手势兜底）。
@@ -650,8 +737,9 @@ struct TimelineView: View {
     @MainActor
     private var cloudMonths: [PhotoMonthGroup] {
         let calendar = Calendar.current
+        let owner = cloudOwnerDeviceID
         var buckets: [Int: [Asset]] = [:]
-        for asset in app.assets {
+        for asset in cloudAssetsForDisplay {
             buckets[PhotoMonthGroup.monthKey(asset.creationDate, calendar: calendar), default: []].append(asset)
         }
         return buckets.map { key, list in
@@ -659,7 +747,7 @@ struct TimelineView: View {
             return PhotoMonthGroup(
                 year: key / 100, month: key % 100, isLocal: false,
                 count: list.count, coverIdentifier: newest?.localIdentifier,
-                coverAssetID: newest?.id
+                coverAssetID: newest?.id, ownerDeviceID: owner
             )
         }
     }
@@ -682,7 +770,8 @@ struct TimelineView: View {
 
     @MainActor
     private var cloudAlbums: [AlbumCategory] {
-        let assets = app.assets
+        let assets = cloudAssetsForDisplay
+        let owner = cloudOwnerDeviceID
         let live = assets.filter(\.isLive)
         let videos = assets.filter { app.isVideo($0) }
         let recent = Array(assets.prefix(30))
@@ -691,13 +780,17 @@ struct TimelineView: View {
         }
         return [
             AlbumCategory(id: "all", title: "全部照片", symbol: "rectangle.stack",
-                          count: assets.count, coverIdentifiers: covers(assets)),
+                          count: assets.count, coverIdentifiers: covers(assets),
+                          ownerDeviceID: owner),
             AlbumCategory(id: "live", title: "实况照片", symbol: "livephoto",
-                          count: live.count, coverIdentifiers: covers(live)),
+                          count: live.count, coverIdentifiers: covers(live),
+                          ownerDeviceID: owner),
             AlbumCategory(id: "video", title: "视频", symbol: "video",
-                          count: videos.count, coverIdentifiers: covers(videos)),
+                          count: videos.count, coverIdentifiers: covers(videos),
+                          ownerDeviceID: owner),
             AlbumCategory(id: "recent", title: "最近添加", symbol: "clock",
-                          count: recent.count, coverIdentifiers: covers(recent))
+                          count: recent.count, coverIdentifiers: covers(recent),
+                          ownerDeviceID: owner)
         ]
     }
 
@@ -760,6 +853,21 @@ private struct SpaceTabButton: View {
     }
 }
 
+// MARK: - 云空间上传者筛选（家庭共享库）
+
+/// 云空间上传者筛选值：全部（两人合并）/ 我 / 某台对方设备。
+enum CloudOwnerFilter: Hashable {
+    case all
+    case mine
+    case device(String)
+}
+
+private struct CloudOwnerOption: Identifiable {
+    let id: String
+    let label: String
+    let filter: CloudOwnerFilter
+}
+
 // MARK: - 月份分组模型
 
 /// 某年某月的照片集合（本机或云空间），首页卡片与月内详情的导航值。
@@ -771,8 +879,10 @@ struct PhotoMonthGroup: Identifiable, Hashable {
     let coverIdentifier: String?
     /// 云空间月份卡片封面兜底：对应资产 id（本机原片已删时从云端拉缩略图）。
     var coverAssetID: String? = nil
+    /// 云空间按月卡片的上传者筛选（nil=全部；家庭共享库下按 device_id 过滤该月照片）。
+    var ownerDeviceID: String? = nil
 
-    var id: String { "\(isLocal ? "local" : "cloud")-\(year)-\(month)" }
+    var id: String { "\(isLocal ? "local" : "cloud")-\(ownerDeviceID ?? "all")-\(year)-\(month)" }
 
     var monthName: String { Self.monthName(month) }
 
@@ -905,7 +1015,12 @@ struct MonthDetailView: View {
 
     @MainActor
     private var cloudItems: [Asset] {
-        app.assets.filter { PhotoMonthGroup.monthKey($0.creationDate) == key }
+        let monthKey = key
+        let owner = month.ownerDeviceID
+        return app.assets.filter {
+            PhotoMonthGroup.monthKey($0.creationDate) == monthKey
+                && (owner == nil || $0.deviceId == owner)
+        }
     }
 
     @MainActor

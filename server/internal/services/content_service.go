@@ -31,11 +31,12 @@ type ContentService struct {
 	assets    repositories.AssetRepository
 	resources repositories.ResourceRepository
 	blobs     *storage.BlobStore
+	shared    bool
 }
 
-// NewContentService 构造下载服务。
-func NewContentService(database *db.DB, blobs *storage.BlobStore) *ContentService {
-	return &ContentService{db: database, blobs: blobs}
+// NewContentService 构造下载服务。shared=true（家庭共享库）时允许读取同服务端其他设备上传的资源字节。
+func NewContentService(database *db.DB, blobs *storage.BlobStore, shared bool) *ContentService {
+	return &ContentService{db: database, blobs: blobs, shared: shared}
 }
 
 // Content 解析 Range / If-None-Match，返回可流式写出的文件区间。
@@ -54,7 +55,7 @@ func (s *ContentService) Content(ctx context.Context, deviceID, resourceID, rang
 	if asset == nil {
 		return nil, apperror.NotFound("asset %s not found", res.AssetID)
 	}
-	if asset.DeviceID != deviceID {
+	if !s.shared && asset.DeviceID != deviceID {
 		return nil, apperror.Forbidden("resource %s does not belong to this device", resourceID)
 	}
 	if res.Status != models.ResourceReady || res.StoragePath == nil {

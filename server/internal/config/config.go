@@ -22,6 +22,10 @@ type Config struct {
 	PageSize     int
 	LogLevel     string
 	CORSOrigins  []string
+	// SharedLibrary 家庭共享库：同一服务端上已配对的设备可互相查看/下载彼此的照片
+	// （每张资产仍记录上传者 device_id/ownerName；上传、删除等写操作仍只限本人）。
+	// 默认开启，可用 SHARED_LIBRARY=0 关闭回到严格设备隔离。
+	SharedLibrary bool
 }
 
 // Load 读取环境变量并校验取值合法。
@@ -39,6 +43,7 @@ func Load() (*Config, error) {
 		PageSize:     200,
 		LogLevel:     env("LOG_LEVEL", "info"),
 		CORSOrigins:  []string{env("CORS_ORIGIN", "http://localhost:5173")},
+		SharedLibrary: envBool("SHARED_LIBRARY", true),
 	}
 
 	if v := os.Getenv("PAIR_CODE_TTL_SECONDS"); v != "" {
@@ -78,6 +83,21 @@ func Load() (*Config, error) {
 func env(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
+	}
+	return fallback
+}
+
+// envBool 解析布尔环境变量：1/true/on/yes 为真，0/false/off/no 为假，其余回退默认值。
+func envBool(key string, fallback bool) bool {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
+	}
+	switch v {
+	case "1", "true", "TRUE", "True", "on", "ON", "yes", "YES":
+		return true
+	case "0", "false", "FALSE", "False", "off", "OFF", "no", "NO":
+		return false
 	}
 	return fallback
 }

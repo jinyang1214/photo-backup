@@ -32,13 +32,13 @@ func NewEngine(cfg *config.Config, database *db.DB, blobs *storage.BlobStore,
 
 	svcs := &routes.Services{
 		Auth:     services.NewAuthService(database, pairCodes),
-		Asset:    services.NewAssetService(database),
+		Asset:    services.NewAssetService(database, cfg.SharedLibrary),
 		Resource: services.NewResourceService(database, blobs),
 		Complete: services.NewCompleteService(database, blobs),
-		Content:  services.NewContentService(database, blobs),
+		Content:  services.NewContentService(database, blobs, cfg.SharedLibrary),
 		Upload:   services.NewUploadService(database, blobs, cfg.TusMaxSize, cfg.MaxChunkSize),
 		Manifest: services.NewManifestService(database),
-		Thumbnail: services.NewThumbnailService(database, cfg.ThumbRoot),
+		Thumbnail: services.NewThumbnailService(database, cfg.ThumbRoot, cfg.SharedLibrary),
 		Plan:     services.NewPlanService(database, blobs),
 	}
 

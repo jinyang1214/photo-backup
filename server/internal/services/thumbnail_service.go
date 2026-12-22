@@ -16,16 +16,17 @@ import (
 var thumbnailSHAPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // ThumbnailService 为手机网格/看图提供小图：
-// 归属校验沿用资产表 device_id，未生成时返回 404，客户端自行回退原图下载。
+// 归属校验沿用资产表 device_id（共享库模式允许同服务端设备互读），未生成时返回 404，客户端自行回退原图下载。
 type ThumbnailService struct {
 	db        db.Querier
 	assets    repositories.AssetRepository
 	resources repositories.ResourceRepository
 	root      string
+	shared    bool
 }
 
-func NewThumbnailService(database db.Querier, thumbRoot string) *ThumbnailService {
-	return &ThumbnailService{db: database, root: thumbRoot}
+func NewThumbnailService(database db.Querier, thumbRoot string, shared bool) *ThumbnailService {
+	return &ThumbnailService{db: database, root: thumbRoot, shared: shared}
 }
 
 // Get 返回 assetID 对应静态照片的预生成缩略图字节。
@@ -37,7 +38,7 @@ func (s *ThumbnailService) Get(ctx context.Context, deviceID, assetID string) ([
 	if asset == nil {
 		return nil, apperror.NotFound("asset %s not found", assetID)
 	}
-	if asset.DeviceID != deviceID {
+	if !s.shared && asset.DeviceID != deviceID {
 		return nil, apperror.Forbidden("asset %s does not belong to this device", assetID)
 	}
 

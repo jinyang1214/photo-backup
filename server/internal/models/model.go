@@ -61,6 +61,8 @@ type Asset struct {
 	UpdatedAt         string  `json:"updatedAt"`
 	// Fingerprint 客户端本地照片指纹（modificationDate+尺寸+资源类型），用于对账识别内容变化；旧资产可为空。
 	Fingerprint *string `json:"fingerprint,omitempty"`
+	// OwnerName 上传该资产的设备名（家庭共享库用于区分“谁传的”）；仅读取时由 devices 表联查填充。
+	OwnerName string `json:"ownerName,omitempty"`
 }
 
 // Resource 对应 resources 表，JSON 字段与 openapi Resource 一致。

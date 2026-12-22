@@ -16,6 +16,8 @@ struct PhotoViewerItem: Identifiable {
     let creationDate: Date?
     let isLive: Bool
     let isVideo: Bool
+    /// 云空间资产的上传者设备 id（家庭共享库：判断是不是自己上传的，决定能否删除）。
+    let assetDeviceID: String?
 
     /// 云空间资产（已备份，带服务端 id）。
     init(asset: Asset, isVideo: Bool) {
@@ -27,6 +29,7 @@ struct PhotoViewerItem: Identifiable {
         self.creationDate = asset.creationDate
         self.isLive = asset.isLive
         self.isVideo = isVideo
+        self.assetDeviceID = asset.deviceId
     }
 
     /// 仅本机的照片/视频（尚未备份到云空间）。
@@ -37,6 +40,7 @@ struct PhotoViewerItem: Identifiable {
         self.creationDate = local.creationDate
         self.isLive = local.isLive
         self.isVideo = local.isVideo
+        self.assetDeviceID = nil
     }
 }
 
@@ -105,6 +109,8 @@ final class ViewerViewModelStore: ObservableObject {
 struct PhotoDetailPager: View {
     let baseURL: String
     let token: String?
+    /// 本机设备 id（家庭共享库：判断云端条目是否自己上传，对方照片只读）。
+    let myDeviceID: String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var items: [PhotoViewerItem]
@@ -122,17 +128,24 @@ struct PhotoDetailPager: View {
     @StateObject private var downloadVM: DownloadQueueViewModel
 
     @MainActor
-    init(items: [PhotoViewerItem], initialID: String, baseURL: String, token: String? = nil) {
+    init(items: [PhotoViewerItem], initialID: String, baseURL: String, token: String? = nil, myDeviceID: String? = nil) {
         // 去重并保持原有顺序（id 必须唯一）；起始页取被点中的那张。
         var seen = Set<String>()
         let resolved = items.filter { seen.insert($0.id).inserted }
         self.baseURL = baseURL
         self.token = token
+        self.myDeviceID = myDeviceID
         _items = State(initialValue: resolved)
         _index = State(initialValue: max(0, resolved.firstIndex(where: { $0.id == initialID }) ?? 0))
         _favorites = State(initialValue: Set(UserDefaults.standard.stringArray(forKey: "viewer.favoriteIDs") ?? []))
         _store = StateObject(wrappedValue: ViewerViewModelStore(baseURL: baseURL, token: token))
         _downloadVM = StateObject(wrappedValue: DownloadQueueViewModel(baseURL: baseURL, token: token))
+    }
+
+    /// 是否自己上传（本机照片/相册条目视为自己的；云端条目比对上传者设备 id）。
+    private func isOwned(_ item: PhotoViewerItem) -> Bool {
+        guard let mine = myDeviceID, let dev = item.assetDeviceID else { return true }
+        return dev == mine
     }
 
     private var currentItem: PhotoViewerItem? {
@@ -180,6 +193,7 @@ struct PhotoDetailPager: View {
                         showsDownloads: $showsDownloads,
                         favorites: favorites,
                         isDeleting: isDeleting,
+                        canDelete: isOwned(item),
                         onDismiss: { dismiss() },
                         onSelect: { id in selectFromFilmstrip(id) },
                         onToggleFavorite: { id in toggleFavorite(id) }
@@ -209,10 +223,11 @@ struct PhotoDetailPager: View {
         .confirmationDialog("删除这张照片？", isPresented: $showsDelete, titleVisibility: .visible) {
             if let item = currentItem {
                 let vm = store.vm(for: item)
-                if vm.canDeleteFromCloud {
+                let owned = isOwned(item)
+                if vm.canDeleteFromCloud && owned {
                     Button("从云空间删除", role: .destructive) { deleteFromCloud(item: item, vm: vm) }
                 }
-                if item.localPhoto != nil {
+                if item.localPhoto != nil && owned {
                     Button("从本机相册删除", role: .destructive) { deleteFromLibrary(item: item) }
                 }
             }
@@ -280,6 +295,9 @@ struct PhotoDetailPager: View {
     }
 
     private func deleteHint(item: PhotoViewerItem, vm: DetailViewModel) -> String {
+        if !isOwned(item) {
+            return "这是对方设备上传的照片，可以查看和下载，不能删除。"
+        }
         if vm.canDeleteFromCloud && item.localPhoto != nil {
             return "「从云空间删除」只删云端备份，iPhone 相册原片保留；「从本机相册删除」只删 iPhone 原片，云端备份保留。"
         }
@@ -341,6 +359,8 @@ private struct ViewerChrome: View {
     @Binding var showsDownloads: Bool
     let favorites: Set<String>
     let isDeleting: Bool
+    /// 当前条目是否可删除（对方设备上传的云照片只读：可查看/下载，不显示删除按钮）。
+    let canDelete: Bool
     let onDismiss: () -> Void
     let onSelect: (String) -> Void
     let onToggleFavorite: (String) -> Void
@@ -637,16 +657,18 @@ private struct ViewerChrome: View {
             )
             .overlay(Capsule().strokeBorder(Color.black.opacity(0.08), lineWidth: 1))
             Spacer(minLength: 8)
-            Button { showsDelete = true } label: {
-                circleChrome {
-                    Image(systemName: "trash")
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundStyle(.black)
+            if canDelete {
+                Button { showsDelete = true } label: {
+                    circleChrome {
+                        Image(systemName: "trash")
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(.black)
+                    }
                 }
+                .buttonStyle(.plain)
+                .disabled(isDeleting)
+                .accessibilityLabel("删除")
             }
-            .buttonStyle(.plain)
-            .disabled(isDeleting)
-            .accessibilityLabel("删除")
         }
         .padding(.horizontal, 28)
     }

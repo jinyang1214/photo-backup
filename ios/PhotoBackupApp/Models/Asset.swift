@@ -49,10 +49,13 @@ struct Asset: Codable, Identifiable, Hashable {
     var contentIdentifier: String?
     var sha256: String?
     var updatedAt: Date?
+    /// 上传该资产的设备名（家庭共享库用于区分“谁传的”）；旧服务端不返回时为 nil。
+    var ownerName: String?
 
     enum CodingKeys: String, CodingKey {
         case id, deviceId, localIdentifier, status, isLive
         case creationDate, location, exifJson, contentIdentifier, sha256, updatedAt
+        case ownerName
     }
 
     /// 显式成员初始化器（自定义 decoder init 会抑制编译器合成）。
@@ -67,7 +70,8 @@ struct Asset: Codable, Identifiable, Hashable {
         exifJson: String?,
         contentIdentifier: String?,
         sha256: String?,
-        updatedAt: Date?
+        updatedAt: Date?,
+        ownerName: String? = nil
     ) {
         self.id = id
         self.deviceId = deviceId
@@ -80,6 +84,7 @@ struct Asset: Codable, Identifiable, Hashable {
         self.contentIdentifier = contentIdentifier
         self.sha256 = sha256
         self.updatedAt = updatedAt
+        self.ownerName = ownerName
     }
 
     init(from decoder: Decoder) throws {
@@ -94,6 +99,7 @@ struct Asset: Codable, Identifiable, Hashable {
         contentIdentifier = try c.decodeIfPresent(String.self, forKey: .contentIdentifier)
         sha256 = try c.decodeIfPresent(String.self, forKey: .sha256)
         updatedAt = ISO8601DateFormatter.pp.decodeDate(forKey: .updatedAt, from: c)
+        ownerName = try c.decodeIfPresent(String.self, forKey: .ownerName)
 
         // location 在服务端是 JSON 字符串 {"lat":..,"lng":..}，原样保留用于还原回写。
         if let raw = try c.decodeIfPresent(String.self, forKey: .location) {

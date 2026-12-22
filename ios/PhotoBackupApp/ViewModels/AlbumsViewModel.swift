@@ -7,6 +7,8 @@ struct AlbumCategory: Identifiable, Hashable {
     let count: Int
     /// 封面用本机 PHAsset 的 localIdentifier（取真实缩略图）；服务端 id 不参与封面渲染。
     let coverIdentifiers: [String]
+    /// 家庭共享库上传者筛选（nil=全部）：云空间按人筛选时，详情页沿用同一设备过滤。
+    var ownerDeviceID: String? = nil
 }
 
 @MainActor

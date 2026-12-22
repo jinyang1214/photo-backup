@@ -9,8 +9,11 @@ import (
 	"backupserver/internal/models"
 )
 
-const assetColumns = `id, device_id, local_identifier, status, is_live,
-	creation_date, location, exif_json, content_identifier, sha256, updated_at, fingerprint`
+// assetColumns 读取资产列；调用方查询必须写 "FROM assets a LEFT JOIN devices d ON d.id=a.device_id"，
+// 以便同时带出上传者设备名 ownerName。
+const assetColumns = `a.id, a.device_id, a.local_identifier, a.status, a.is_live,
+	a.creation_date, a.location, a.exif_json, a.content_identifier, a.sha256, a.updated_at, a.fingerprint,
+	COALESCE(d.name, '')`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -19,7 +22,7 @@ func scanAsset(row scanner) (*models.Asset, error) {
 	var isLive int64
 	var creation, location, exif, cid, sha, fp sql.NullString
 	if err := row.Scan(&a.ID, &a.DeviceID, &a.LocalIdentifier, &a.Status, &isLive,
-		&creation, &location, &exif, &cid, &sha, &a.UpdatedAt, &fp); err != nil {
+		&creation, &location, &exif, &cid, &sha, &a.UpdatedAt, &fp, &a.OwnerName); err != nil {
 		return nil, err
 	}
 	a.IsLive = intToBool(isLive)
@@ -35,9 +38,10 @@ func scanAsset(row scanner) (*models.Asset, error) {
 // AssetRepository 访问 assets 表。
 type AssetRepository struct{}
 
-// GetByID 按主键取资产。
+// GetByID 按主键取资产（带上传者设备名）。
 func (r AssetRepository) GetByID(ctx context.Context, q db.Querier, id string) (*models.Asset, error) {
-	row := q.QueryRowContext(ctx, "SELECT "+assetColumns+" FROM assets WHERE id=?", id)
+	row := q.QueryRowContext(ctx, "SELECT "+assetColumns+
+		" FROM assets a LEFT JOIN devices d ON d.id=a.device_id WHERE a.id=?", id)
 	a, err := scanAsset(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -47,7 +51,9 @@ func (r AssetRepository) GetByID(ctx context.Context, q db.Querier, id string) (
 
 // GetByDeviceAndLocalID 按幂等键 (device_id, local_identifier) 取资产。
 func (r AssetRepository) GetByDeviceAndLocalID(ctx context.Context, q db.Querier, deviceID, localID string) (*models.Asset, error) {
-	row := q.QueryRowContext(ctx, "SELECT "+assetColumns+" FROM assets WHERE device_id=? AND local_identifier=?", deviceID, localID)
+	row := q.QueryRowContext(ctx, "SELECT "+assetColumns+
+		" FROM assets a LEFT JOIN devices d ON d.id=a.device_id WHERE a.device_id=? AND a.local_identifier=?",
+		deviceID, localID)
 	a, err := scanAsset(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -193,10 +199,16 @@ func (r AssetRepository) Delete(ctx context.Context, q db.Querier, assetID strin
 }
 
 // List 按 updated_at 游标增量拉取，返回下一页游标（空串表示已拉完）。
+// deviceID 为空串时表示家庭共享库：返回同一服务端上全部设备的资产（每项带 ownerName）。
 func (r AssetRepository) List(ctx context.Context, q db.Querier, deviceID, since string, limit int) ([]models.Asset, string, error) {
-	rows, err := q.QueryContext(ctx,
-		"SELECT "+assetColumns+" FROM assets WHERE device_id=? AND updated_at > ? ORDER BY updated_at ASC LIMIT ?",
-		deviceID, since, limit)
+	query := "SELECT " + assetColumns + " FROM assets a LEFT JOIN devices d ON d.id=a.device_id WHERE a.updated_at > ?"
+	args := []any{since, limit}
+	if deviceID != "" {
+		query = "SELECT " + assetColumns + " FROM assets a LEFT JOIN devices d ON d.id=a.device_id WHERE a.device_id=? AND a.updated_at > ?"
+		args = []any{deviceID, since, limit}
+	}
+	query += " ORDER BY a.updated_at ASC LIMIT ?"
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, "", err
 	}

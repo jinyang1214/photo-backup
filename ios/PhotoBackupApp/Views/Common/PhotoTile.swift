@@ -41,6 +41,8 @@ struct PhotoTile: View {
     var onLongPress: (() -> Void)? = nil
     /// 本机原片已删/取不到时的云端缩略图兜底（从当前活动云端下载原图并生成缩略图，带缓存）。
     var remoteThumbnail: (@MainActor () async -> UIImage?)? = nil
+    /// 家庭共享库：标注上传者（"我" / 对方设备名）；nil 不显示角标。
+    var ownerLabel: String? = nil
     let onTap: () -> Void
     @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 16
 
@@ -83,6 +85,19 @@ struct PhotoTile: View {
                 }
             }
             .frame(width: side, height: side)
+
+            if let ownerLabel {
+                Text(ownerLabel)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .padding(4)
+                    .frame(width: side, height: side, alignment: .bottomLeading)
+                    .allowsHitTesting(false)
+            }
 
             if selectionMode {
                 Color.black.opacity(isSelected ? 0.24 : 0.0)

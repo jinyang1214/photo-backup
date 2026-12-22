@@ -165,13 +165,20 @@ struct AlbumDetailView: View {
     let album: AlbumCategory
 
     /// 与相簿封面同一口径：实况 / 视频 / 最近添加各自筛选，未知 id 回退全部。
+    /// 家庭共享库：先按上传者筛选（album.ownerDeviceID）再分类。
     @MainActor
     private var items: [Asset] {
+        let base: [Asset]
+        if let owner = album.ownerDeviceID {
+            base = app.assets.filter { $0.deviceId == owner }
+        } else {
+            base = app.assets
+        }
         switch album.id {
-        case "live": return app.assets.filter(\.isLive)
-        case "video": return app.assets.filter { app.isVideo($0) }
-        case "recent": return Array(app.assets.prefix(30))
-        default: return app.assets
+        case "live": return base.filter(\.isLive)
+        case "video": return base.filter { app.isVideo($0) }
+        case "recent": return Array(base.prefix(30))
+        default: return base
         }
     }
 
