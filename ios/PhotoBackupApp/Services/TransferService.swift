@@ -88,7 +88,7 @@ final class TransferService {
         let location = Self.locationJSON(exported.location)
 
         // 计划说只缺某几类资源时，只处理这几类；类型为空/不匹配时退回导出结果全集。
-        let resources: [PhotoExporter.ExportedResource] = {
+        let resources: [PhotoExporter.ExportedResource] = { () -> [PhotoExporter.ExportedResource] in
             guard let onlyTypes, !onlyTypes.isEmpty else { return exported.resources }
             let filtered = exported.resources.filter { onlyTypes.contains($0.type.rawValue) }
             return filtered.isEmpty ? exported.resources : filtered

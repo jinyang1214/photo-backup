@@ -376,7 +376,7 @@ final class BackupCoordinator: ObservableObject {
         var didFail = false
         do {
             // 资源级差集：只导出本轮真正缺的资源类型；并集为空时退回导出全部必需资源。
-            let exportTypes: Set<String>? = {
+            let exportTypes: Set<String>? = { () -> Set<String>? in
                 guard let plan else { return nil }
                 let union = plan.exportTypes
                 return union.isEmpty ? nil : union
