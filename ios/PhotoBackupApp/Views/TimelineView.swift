@@ -211,11 +211,11 @@ struct TimelineView: View {
         }
     }
 
-    // MARK: - 首页内容：3 列照片流（按时间）/ 相簿列表（按相册）
+    // MARK: - 首页内容：按月卡片（按时间）/ 相簿列表（按相册）
 
-    /// 按时间：iOS 图库风格 3 列照片流。
-    /// 直接复用月内网格组件（点开进全屏看图、长按多选、批量备份/下载/删除），
-    /// 因此这里只负责选择数据源与空态，完全不碰数据流与看图底层。
+    /// 按时间：参考「一刻相册」标准——年份分组 + 2 列 1:1 方形月份卡片（封面大图 + 左下角张数/月份）。
+    /// 点月份卡片进入该月照片列表（MonthDetailView，内部仍是 3 列网格：看图/多选/备份复用既有组件），
+    /// 不碰数据流与看图底层。
     @ViewBuilder
     private var photoStream: some View {
         switch space {
@@ -227,7 +227,7 @@ struct TimelineView: View {
                     message: "系统相册中没有可显示的照片或视频，或尚未授予相册访问权限。"
                 )
             } else {
-                LocalPhotoGridView(app: app, photos: app.localPhotos)
+                monthGrid(localSections)
             }
         case .cloud:
             if app.isLoading && app.assets.isEmpty {
@@ -240,13 +240,49 @@ struct TimelineView: View {
                     actionTitle: "一键备份"
                 ) { app.startBackup() }
             } else {
-                CloudAssetGrid(
-                    app: app,
-                    assets: app.assets,
-                    emptySymbol: "photo.stack",
-                    emptyTitle: "云空间还没有照片",
-                    emptyMessage: "照片可能尚未备份完成。"
-                )
+                monthGrid(cloudSections)
+            }
+        }
+    }
+
+    /// 按时间（年份 → 月份卡片网格）：2 列 1:1 方形卡片，与参考样式一致。
+    private func monthGrid(_ sections: [PhotoYearSection]) -> some View {
+        GeometryReader { geo in
+            let side = Self.cardSide(for: geo.size.width)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    ForEach(sections) { section in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(section.title)
+                                .font(.system(size: 22, weight: .bold))
+                                .foregroundStyle(DSColor.fg)
+                            LazyVGrid(
+                                columns: [
+                                    GridItem(.fixed(side), spacing: 12, alignment: .top),
+                                    GridItem(.fixed(side), spacing: 12, alignment: .top)
+                                ],
+                                spacing: 12
+                            ) {
+                                ForEach(section.months) { month in
+                                    NavigationLink(value: month) {
+                                        MonthCard(
+                                            month: month,
+                                            side: side,
+                                            remoteThumbnail: monthRemoteCover(month)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .frame(width: side, height: side)
+                                    .accessibilityLabel("\(month.monthName)，\(month.count) 张")
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+                .padding(.bottom, 20)
             }
         }
     }
@@ -439,18 +475,32 @@ struct TimelineView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// 云空间加载骨架：与按月卡片同构（年份占位 + 2 列方形卡片）。
     private var cloudSkeleton: some View {
         GeometryReader { geo in
-            let side = PhotoGridSpec.side(for: geo.size.width)
+            let side = Self.cardSide(for: geo.size.width)
             ScrollView {
-                LazyVGrid(columns: PhotoGridSpec.columns(side: side), spacing: PhotoGridSpec.spacing) {
-                    ForEach(0..<12, id: \.self) { _ in
-                        DSColor.placeholder
-                            .frame(width: side, height: side)
-                            .clipShape(RoundedRectangle(cornerRadius: 2))
+                VStack(alignment: .leading, spacing: 10) {
+                    DSColor.placeholder
+                        .frame(width: 64, height: 22)
+                        .clipShape(RoundedRectangle(cornerRadius: DSRadius.sm))
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.fixed(side), spacing: 12, alignment: .top),
+                            GridItem(.fixed(side), spacing: 12, alignment: .top)
+                        ],
+                        spacing: 12
+                    ) {
+                        ForEach(0..<6, id: \.self) { _ in
+                            DSColor.placeholder
+                                .frame(width: side, height: side)
+                                .clipShape(RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
+                        }
                     }
                 }
-                .padding(PhotoGridSpec.padding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
             }
         }
     }
@@ -798,25 +848,29 @@ struct MonthCard: View {
                     .clipped()
             }
             LinearGradient(
-                colors: [Color.black.opacity(0), Color.black.opacity(0.55)],
-                startPoint: .center,
+                stops: [
+                    .init(color: .clear, location: 0.32),
+                    .init(color: Color.black.opacity(0.62), location: 1.0)
+                ],
+                startPoint: .top,
                 endPoint: .bottom
             )
             .frame(width: side, height: side)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text("\(month.count)")
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .monospacedDigit()
                 Text(month.monthName)
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 15, weight: .semibold))
             }
             .foregroundStyle(.white)
-            .padding(12)
+            .padding(14)
         }
         .frame(width: side, height: side)
         .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+            RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
         }
         .task(id: month.id) { await loadCover() }
